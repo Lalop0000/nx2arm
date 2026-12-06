@@ -1,10 +1,12 @@
 # Game reports (issue tracker)
 
-Single record of the open `game report` issues: what each reporter gave us, what we asked
-for, and where the report stands. A report's facts live here until they graduate into a
-profile (then `docs/PORT_CHECKLIST.md` and the profile's own header take over) — do not
-copy them elsewhere. Update the row in place when the state changes; close the issue only
-when the report is answered or superseded.
+Single record of the `game report` issues: what each reporter gave us, what we asked
+for, and where the report stands. A report is answered (thanked, with the follow-up ask
+stated) and then closed; the row stays here as the tracking list until the report
+graduates into a profile (then `docs/PORT_CHECKLIST.md` and the profile's own header take
+over) — do not copy the facts elsewhere. Update the row in place when the state changes
+(a closed issue whose reporter comes back with the asked-for log is reopened for the
+chase).
 
 Last checked: 2026-12-06.
 
