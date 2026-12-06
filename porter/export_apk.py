@@ -7,7 +7,11 @@ reads its files from its own external directory (/storage/emulated/0/Android/dat
 data is put before the player installs the APK.
 
     python3 -m porter export-apk <data folder> --out <apk> --key <key.json> [--driver <library>]
-                                         [--vercode-offset N]
+                                         [--vercode-offset N] [--config <configs/ folder>]
+
+The host compiles with the config the pack was built from (the pack's built_from record - the game the
+player plays), not with the bare tree: a pack from edge exports an edge host. --config overrides (a
+configs/ folder name, or 'main'); a recorded folder that is gone is an error, not a silent fallback.
 
 The data folder is a self-sufficient export of the data pack (the app makes it: the pack's own files, the game's files
 in RomFS/, and a manifest without this machine's paths). This command builds the host for it, packs the APK (mkapk.py:
@@ -84,6 +88,23 @@ def with_profile(tid: str):
     """The player's imported profile of a game, copied into the tree's dm/games for the tools that look there (the
     host's profile header, the rewriter's patches). The copy goes when the caller is done with it."""
     return profiles_layer.copy_to_games(tid)
+
+
+def profile_root_for(data: Path, tid: str, main: bool, scratch: Path, emit) -> Path:
+    """The profile the host compiles: the pack's own copy, found the way a runtime rebuild finds it
+    (runtime_update.find_profile - profile-main first for a main build, then the pack's copy, the
+    build workspace, the player's imported layer), snapshotted whole into [scratch] (stage_profile
+    fills the per-build tables an old pack's copy lacks). The phone's tool tree carries no profiles
+    and a config folder may carry none either - the pack is the one place the game's profile surely
+    is. Raises when nothing usable exists anywhere."""
+    from porter.runtime_update import find_profile, stage_profile
+    profile, _found = find_profile(data, tid, main=main)
+    if profile is None:
+        raise BuildError('No game profile for this game (nothing usable in the pack, the build '
+                         'workspace or the imported profiles). Port the game again from its original files.')
+    root = scratch / 'profile'
+    stage_profile(profile, root / tid, tid, data, emit, main=main)
+    return root
 
 
 def build_host(tid: str, out: Path, jobs: int) -> Path:
@@ -175,8 +196,12 @@ def pack_apk(so: Path, out: Path, key: Path, man: dict, data: Path, driver: Path
 
 
 def export(data: Path, out: Path, key: Path, driver: Path = None, vercode_offset: int = 0,
-           package: str = None, version_name: str = None, jobs: int = 8, emit=print) -> dict:
+           package: str = None, version_name: str = None, jobs: int = 8, emit=print,
+           config_dir: Path = None) -> dict:
     """The APK of a game whose data folder is ready: the host, the APK, the driver's line in env.txt.
+    config_dir is the resolved build config (None = a main build): it only names the code state - the
+    profile always comes from the pack itself (profile_root_for; main builds read the pre-config
+    profile-main copy first, a config build the pack's current copy).
     → {'apk', 'data', 'package', 'size', 'driver'}"""
     man = manifest(data)
     tid = title_id_of(man)
@@ -184,6 +209,12 @@ def export(data: Path, out: Path, key: Path, driver: Path = None, vercode_offset
     try:
         emit(f'{man.get("name") or tid}: building the host for a standalone APK')
         with tempfile.TemporaryDirectory(prefix='nx2a_export_') as t:
+            profile_root = profile_root_for(data, tid, config_dir is None, Path(t), emit)
+            # One-shot CLI: DM_GAMES_DIR at the snapshot makes every profile reader downstream follow
+            # it - the host build's game.py and the android.tsv readers in pack_apk alike (the staged
+            # config env, when there is one, named a folder that need not carry this game's profile).
+            os.environ['DM_GAMES_DIR'] = str(profile_root)
+            os.environ['DM_GAMES_FIRST'] = '1'
             so = build_host(tid, Path(t), jobs)
             emit(f'{man.get("name") or tid}: the host is {so.stat().st_size / 2**20:.1f} MB')
             size = pack_apk(so, out, key, man, data, driver=driver,

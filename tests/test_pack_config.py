@@ -184,5 +184,81 @@ class StagedRebuildTest(unittest.TestCase):
         self.assertEqual(man['built_from']['folder'], self.folder.name)
 
 
+class ExportApkConfigTest(unittest.TestCase):
+    """export-apk compiles the host with the pack's recorded config (the player's last pick - the
+    game they play): a config pack stages and re-execs before any build, main and an already-staged
+    process run as they are, an explicit --config wins over the record, and a gone record refuses
+    instead of silently falling back to main."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.tmp = Path(self.temp.name)
+        self.configs = self.tmp / 'configs'
+        self.configs.mkdir()
+        self.data = self.tmp / 'data'
+        self.data.mkdir()
+        self.env = mock.patch.dict(os.environ, {'NX2A_CONFIGS': str(self.configs)}, clear=False)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.folder = config_store.new_config(self.configs, TID, title='攻关', source='local',
+                                              label='20261206-120000')
+
+    def write_pack(self, built_from):
+        (self.data / 'nx2a-data.json').write_text(json.dumps({'title_id': TID, 'built_from': built_from}))
+
+    def run_cmd(self, extra=(), staged=False):
+        """cmd_export_apk with the staging and the export mocked out (a real re-exec never returns).
+        → (exit code, the re-exec mock, the export mock)"""
+        from porter import phone_cli
+        argv = ['export-apk', str(self.data), '--out', str(self.tmp / 'g.apk'),
+                '--key', str(self.tmp / 'k.json'), '--progress', 'lines'] + list(extra)
+        if staged:
+            env = {**os.environ, 'NX2A_STAGED_TREE': str(self.tmp / 'stage')}
+        else:
+            env = {k: v for k, v in os.environ.items() if k != 'NX2A_STAGED_TREE'}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(phone_cli, '_staged_reexec') as reexec, \
+             mock.patch('porter.export_apk.export', return_value={'apk': 'g.apk'}) as ex:
+            code = phone_cli.cmd_export_apk(phone_cli._parser().parse_args(argv))
+        return code, reexec, ex
+
+    def test_a_config_pack_reexecs_into_the_stage(self):
+        self.write_pack({'kind': 'config', 'folder': self.folder.name})
+        code, reexec, ex = self.run_cmd()
+        self.assertEqual(code, 0)
+        reexec.assert_called_once_with(self.folder)   # the stage, not the bare tree
+        ex.assert_called_once()
+
+    def test_a_main_pack_builds_on_the_bare_tree(self):
+        self.write_pack({'kind': 'main'})
+        code, reexec, ex = self.run_cmd()
+        self.assertEqual(code, 0)
+        reexec.assert_not_called()
+        ex.assert_called_once()
+
+    def test_an_already_staged_process_never_reexecs_again(self):
+        # the re-exec'd round: same command, the stage in the env - staging again would loop
+        self.write_pack({'kind': 'config', 'folder': self.folder.name})
+        code, reexec, ex = self.run_cmd(staged=True)
+        self.assertEqual(code, 0)
+        reexec.assert_not_called()
+        ex.assert_called_once()
+
+    def test_an_explicit_config_wins_over_the_record(self):
+        self.write_pack({'kind': 'config', 'folder': self.folder.name})
+        code, reexec, ex = self.run_cmd(['--config', 'main'])
+        self.assertEqual(code, 0)
+        reexec.assert_not_called()
+        ex.assert_called_once()
+
+    def test_a_gone_config_refuses_instead_of_falling_back(self):
+        self.write_pack({'kind': 'config', 'folder': f'{TID}--19990101-000000'})
+        code, reexec, ex = self.run_cmd()
+        self.assertEqual(code, 1)
+        reexec.assert_not_called()
+        ex.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

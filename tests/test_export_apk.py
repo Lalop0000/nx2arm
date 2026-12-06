@@ -1,6 +1,7 @@
 """The export of a port as a standalone game APK: the manifest it reads, the version number it gives the APK,
 the driver's row in env.txt, and the size limits the App holds it to."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -93,6 +94,64 @@ class ExportSizeTest(unittest.TestCase):
         # the limits the App tells the player about: 25 MB without a driver, 35 MB with one
         self.assertEqual(25 * 1024 * 1024, 26214400)
         self.assertEqual(35 * 1024 * 1024, 36700160)
+
+
+class ExportProfileEnvTest(unittest.TestCase):
+    """The host compiles the pack's own profile, found the way a runtime rebuild finds it
+    (find_profile: profile-main first for a main build, then the pack's copy, the workspace, the
+    layer), snapshotted and made visible to every profile reader through DM_GAMES_DIR. The phone's
+    tool tree carries no profiles and a config folder need not carry this game's - without this the
+    staged export build died on 'no game profile' (the 2026-12-06 edge export)."""
+    TID = '010062200D392000'
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.tmp = Path(self.temp.name)
+        self.data = self.tmp / 'data'
+        self.data.mkdir()
+        (self.data / 'nx2a-data.json').write_text(json.dumps(manifest(title_id=self.TID)), encoding='utf-8')
+        # the env vars the export sets must not leak between tests
+        for key in ('DM_GAMES_DIR', 'DM_GAMES_FIRST'):
+            self.addCleanup(os.environ.pop, key, None)
+
+    def run_export(self, config_dir, find_returns):
+        from unittest import mock
+        def fake_build(tid, out, jobs):
+            out.mkdir(parents=True, exist_ok=True)
+            so = out / 'libdmhost.so'
+            so.write_bytes(b'\x7fELF\x02')
+            return so
+        with mock.patch('porter.runtime_update.find_profile', return_value=find_returns), \
+             mock.patch('porter.runtime_update.stage_profile') as stage, \
+             mock.patch.object(export_apk, 'build_host', side_effect=fake_build) as build, \
+             mock.patch.object(export_apk, 'pack_apk', return_value=1234):
+            result = export_apk.export(self.data, self.tmp / 'g.apk', self.tmp / 'k.json',
+                                       emit=lambda *_: None, config_dir=config_dir)
+        return result, stage, build
+
+    def test_a_config_build_compiles_the_packs_profile(self):
+        pack_profile = self.data / 'profile' / self.TID
+        pack_profile.mkdir(parents=True)
+        result, stage, build = self.run_export(config_dir=self.tmp / 'configs' / 'edge',
+                                               find_returns=(pack_profile, True))
+        self.assertTrue(result['apk'])
+        root = Path(os.environ['DM_GAMES_DIR'])          # the snapshot, at every reader's eyes
+        self.assertEqual(os.environ['DM_GAMES_FIRST'], '1')
+        stage.assert_called_once()
+        self.assertEqual(stage.call_args.args[1], root / self.TID)
+        self.assertEqual(stage.call_args.kwargs.get('main'), False)
+
+    def test_a_main_build_reads_the_pre_config_backup_first(self):
+        result, stage, build = self.run_export(config_dir=None,
+                                               find_returns=(self.data / 'profile-main' / self.TID, True))
+        self.assertTrue(result['apk'])
+        self.assertEqual(stage.call_args.kwargs.get('main'), True)
+
+    def test_no_usable_profile_anywhere_is_refused_not_silently_main(self):
+        from porter.upstream import BuildError
+        with self.assertRaises(BuildError):
+            self.run_export(config_dir=None, find_returns=(None, False))
 
 
 if __name__ == '__main__':

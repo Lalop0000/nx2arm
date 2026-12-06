@@ -121,6 +121,9 @@ def _parser():
     ex.add_argument('--vercode-offset', type=int, default=0, help='the versionCode offset (the app counts the exports of the same game, so a later one installs over an earlier one)')
     ex.add_argument('--package', default='', help='the exported game\'s package name (the manifest\'s by default; it decides the app\'s identity and its own files folder)')
     ex.add_argument('--version-name', default='', help='the version the player sees (the manifest\'s game version by default; display only — the versionCode keeps the Switch version + offset)')
+    ex.add_argument('--config', default='',
+                    help="the build config to compile the host with (a configs/ folder name, or 'main'); "
+                         'default: the config the pack was built from (the one the running game uses)')
     ex.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     ex.add_argument('--progress', choices=('json', 'lines'), default='lines')
     return ap
@@ -472,11 +475,20 @@ def cmd_export_apk(a):
     def stage(k, n, name):
         if a.progress == 'json': print(json.dumps({'ev': 'stage', 'k': k, 'n': n, 'name': name}), flush=True)
     try:
+        # the host compiles with the config the pack was built from (the player's last pick - the
+        # game they play), not with the bare tree: a pack from edge exports an edge host. Same
+        # resolution and staging as a runtime rebuild (rebuild-runtime), the pack's built_from
+        # record is the default, and a recorded folder that is gone is an error, not a silent main.
+        manifest = json.loads((Path(a.data) / 'nx2a-data.json').read_text(encoding='utf-8'))
+        config_dir = _resolve_config(a.config, manifest)
+        if config_dir is not None and not os.environ.get('NX2A_STAGED_TREE'):
+            _staged_reexec(config_dir)   # re-runs this command from the config's staged tree (never returns)
         stage(1, 2, 'Build the host')
         result = export(Path(a.data), Path(a.out), Path(a.key),
                         driver=Path(a.driver) if a.driver else None,
                         vercode_offset=a.vercode_offset, package=a.package or None,
-                        version_name=a.version_name or None, jobs=a.jobs, emit=emit)
+                        version_name=a.version_name or None, jobs=a.jobs, emit=emit,
+                        config_dir=config_dir)
         stage(2, 2, 'Pack the APK')
         if a.progress == 'json': print(json.dumps({'ev': 'result', **result}), flush=True)
         else: emit('APK: ' + result['apk'])
