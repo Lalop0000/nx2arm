@@ -159,6 +159,10 @@ android {
         getByName("debug") { signingConfig = signingConfigs.findByName("nx2android") ?: signingConfigs.getByName("debug") }
         release {
             isMinifyEnabled = false
+            // The maintainer's call: the release build keeps run-as / adb debugging into its own
+            // private folder too (a debuggable release lets anyone with adb read the app's data —
+            // accepted here for the convenience of reaching the app's files on the phone).
+            isDebuggable = true
             signingConfig = signingConfigs.findByName("nx2android") ?: signingConfigs.getByName("debug")
         }
     }
