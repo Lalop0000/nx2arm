@@ -132,6 +132,8 @@ class GameDetailViewModelTest {
                             onProgress: (GameApkExport.Progress) -> Unit,
                             log: (String) -> Unit): GameApkExport.Result = GameApkExport.Result(false, "not_used")
         override fun channel(): com.nx.android.domain.ChannelState = com.nx.android.domain.ChannelState.OFF
+        override fun usingChannel(): com.nx.android.domain.ExportChannel = com.nx.android.domain.ExportChannel.ADB
+        override fun useChannel(channel: com.nx.android.domain.ExportChannel) {}
         override fun moveData(game: GameRef, packageName: String,
                               onProgress: (GameApkExport.Progress) -> Unit,
                               log: (String) -> Unit): Boolean = false
