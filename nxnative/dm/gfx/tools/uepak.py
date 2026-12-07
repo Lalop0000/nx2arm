@@ -164,7 +164,15 @@ LEGACY = (4, 7, 8)   # legacy pak versions read (the per-file index); 11 has the
                      # encryption key GUID in front and the compression method a flag number (LEGACY_METHODS) instead of a name index; its shaders are inline in the cooked packages as in 4
 V8_METHOD_COUNTS = {0xac: 4, 0xcc: 5}   # footer magic offset from the end distinguishes UE4.22's v8A from v8B
 LEGACY_METHODS = {1: 'Zlib', 2: 'Gzip', 3: 'LZ5', 4: 'Custom'}   # compression flags of a legacy pak (3: DRAGON QUEST XI S's engine, see the header)
-ZLIB = {'Zlib': lambda b, n: zlib.decompress(b), 'Gzip': lambda b, n: zlib.decompress(b, 31)}   # the methods Pak.read decodes without the game
+def _zstd(b, n):   # BRAVELY DEFAULT II (a version 8 pak, most blocks Zstd); the phone app ships backports.zstd in files/tool/pylibs
+    try:
+        from compression import zstd; return zstd.decompress(b)
+    except ImportError: pass
+    try:
+        from backports import zstd; return zstd.decompress(b)
+    except ImportError: pass
+    import zstandard; return zstandard.ZstdDecompressor().decompress(b, max_output_size=n)
+ZLIB = {'Zlib': lambda b, n: zlib.decompress(b), 'Gzip': lambda b, n: zlib.decompress(b, 31), 'Zstd': _zstd}   # the methods Pak.read decodes without the game
 
 def magic_back(f):
     """(how far from the end the footer's magic is, the pak version): a legacy footer is the last 0x2d bytes (magic 0x2c from the end); version 11's magic is 0xc8 from the end in

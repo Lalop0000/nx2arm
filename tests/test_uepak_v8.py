@@ -37,14 +37,14 @@ def archive_v1(record):
     return struct.pack('<Ii', 1, 1) + bytes(20) + struct.pack('<QIIB', 0, len(compressed), len(record), 0) + compressed
 
 
-def pak_fixture(path, archive, method_bytes=1, compress_pak=False, *, deleted=False, version=8, extra=(), method=None):
+def pak_fixture(path, archive, method_bytes=1, compress_pak=False, *, deleted=False, version=8, extra=(), method=None, methods=None, blob=None):
     def fstr(text):
         text = text.encode() + b'\0'
         return struct.pack('<i', len(text)) + text
 
     method_fmt = 'B' if method_bytes == 1 else 'I'
     plain_header = 49 + method_bytes
-    blob = zlib.compress(archive) if compress_pak else archive
+    blob = blob if blob is not None else (zlib.compress(archive) if compress_pak else archive)
     method = method if method is not None else 2 if compress_pak else 0
     head = plain_header + 20
     blocks = struct.pack('<IQQ', 1, head, head + len(blob)) if method else b''
@@ -60,7 +60,7 @@ def pak_fixture(path, archive, method_bytes=1, compress_pak=False, *, deleted=Fa
         entry += struct.pack('<BI', flags, len(raw) if slot else 0)
         index += fstr(name) + struct.pack('<Q', len(payload)) + entry
         payload += bytes(8) + entry + data
-    methods = [b'Gzip', b'Zlib', b'', b''] + ([b''] if method_bytes == 4 else [])
+    methods = methods if methods is not None else [b'Gzip', b'Zlib', b'', b''] + ([b''] if method_bytes == 4 else [])
     footer = struct.pack('<BIIQQ20s', 0, 0x5A6F12E1, version, len(payload), len(index), bytes(20))
     if version == 7:
         footer = bytes(16) + footer   # the encryption key GUID in front; no compression method names
@@ -190,6 +190,27 @@ class UnrealV8(unittest.TestCase):
             self.assertEqual([label.rsplit('#', 1)[-1] for label, *_ in output], ['UE4', 'UE4', 'UE0'])
             self.assertIn('GlobalShaderCache-GLSL_SWITCH.bin#UE4', output[0][0])
             self.assertIn('Materials/M.uexp#UE4', output[1][0])
+
+    def test_v8_pak_with_zstd_blocks_reads_through_pak_read(self):
+        """BRAVELY DEFAULT II: a version 8 pak whose footer names Zstd — Pak.read decodes the blocks (compression.zstd on Python 3.14, backports.zstd or zstandard elsewhere)"""
+        try:
+            from compression import zstd
+        except ImportError:
+            try:
+                from backports import zstd
+            except ImportError:
+                try:
+                    import zstandard
+                except ImportError:
+                    self.skipTest('no zstd decoder module here')
+        record = shader()
+        with tempfile.TemporaryDirectory() as tmp:
+            pak = Path(tmp) / 'Sunrise-E-Switch.pak'
+            pak_fixture(pak, record, 1, method=2, methods=[b'Gzip', b'Zstd', b'', b''], blob=zstd.compress(record))
+            pack = uepak.Pak(pak)
+            self.assertEqual(pack.methods[1], 'Zstd')
+            with pack.f:
+                self.assertEqual(pack.read(ARCHIVE), record)
 
     def test_legacy_labels_preserve_v4_windows_profile_paths(self):
         spec = importlib.util.spec_from_file_location('shader_split_legacy_labels', SPLIT)
