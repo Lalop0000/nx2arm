@@ -542,6 +542,19 @@ def shader_archive_sources(romfs):
                 out.append(path)
     return out
 
+def oodle_inline_paks(romfs):
+    """The version-11 paks under the RomFS whose shaders are inline in their cooked packages (shader_layout) and whose entries the split cannot decode itself: Oodle blocks
+    (Shin Megami Tensei 5 Vengeance) go through the game's own decoder in the split's oodle() serve mode (DM_OODLE_HOST / DM_OODLE_MODULES). Zlib, gzip and LZ4 are decoded here
+    (Pak.read), so a zlib / LZ4 inline pak (OCTOPATH TRAVELER, Tetris Effect: Connected) is not listed — the same shape as legacy_decoder_paks, for the encoded-index paks"""
+    out = []
+    for p in unreal_paks(romfs, legacy=False):
+        try: pk = Pak(p)
+        except (OSError, ValueError, struct.error): continue   # an encrypted or unreadable index: shader_archive_sources already reports it (the extraction job)
+        with pk.f:
+            if pk.shader_layout() != 'inline': continue
+            if any((e := pk.entry(n))['method'] and e['method'] not in ZLIB and e['method'] != 'LZ4' for n in pk.files): out.append(p)
+    return out
+
 def legacy_decoder_paks(romfs):
     """The legacy paks under the RomFS whose files need the game's own decoder: a compression method other than zlib or gzip (DRAGON QUEST XI S's LZ5), or an encrypted index, which
     is not read here. OCTOPATH TRAVELER's are all zlib: Pak.read decodes them and the shader split needs no game"""

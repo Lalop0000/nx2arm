@@ -353,6 +353,14 @@ class PhonePort(pipeline.Port):
                 self.logs / 'android_oodle_host.log', env=self.env)
         return out / 'dmhost'
 
+    def ue_inline_oodle(self):
+        """The split's oodle() serve mode for the version-11 paks whose shaders are inline and Oodle-compressed (check_graphics ue_inline_why): dmhost built here as a tool (oodle_host,
+        the phone app's porter IS the device) and the rewritten modules it loads — the split spawns one decoder per worker (shader_split.oodle, DM_OODLE_HOST / DM_OODLE_MODULES) and
+        the game's own OodleLZ_Decompress decodes the entries' blocks. The host stage later reuses the same objects → the executable. → the split's environment"""
+        dmhost = self.oodle_host()
+        os.chmod(dmhost, 0o755)   # a file the App unpacked is not executable: the phone's own exec bit
+        return {'DM_OODLE_HOST': str(dmhost), 'DM_OODLE_MODULES': str(self.patched)}
+
     def oodle_job(self, job, out, bnsh=False):
         """One Oodle job file (hle_oodle.c: "DMOJ" records) decoded into out ("DMOR"); the job file is removed. On the device the host runs as an executable and the rewritten
         modules go there once a port (device_oodle_end removes them); here it runs on this machine (the phone app's porter IS the device).
@@ -746,6 +754,14 @@ class PhonePort(pipeline.Port):
         self.oodle_why = src['oodle_packs'][1] if src['oodle_packs'][0] and ('GFPAK' in src['oodle_packs'][1] or 'Trinity' in src['oodle_packs'][1]) else ''
         # Unreal paks (version 11) and IoStore containers: their shader code archives are decoded with the game's own Oodle too (device_ue)
         self.ue_why = src['ue_decode'][1] if src['ue_decode'][0] else ''
+        # Version-11 paks with the shaders inline in their cooked packages and Oodle-compressed entries (Shin Megami Tensei 5 Vengeance): ue_decode sees no shader code archives and
+        # oodle_packs no GFPAK / Trinity pack, but the split reads those paks itself (ue_legacy_jobs, ue_legacy_shaders) and its oodle() serve mode needs the game's own decoder. On
+        # the phone app the porter IS the device: ue_inline_oodle builds dmhost here and hands it to the split (DM_OODLE_HOST / DM_OODLE_MODULES) — no stop, the decoder runs here.
+        inline = [p for v in self.versions for p in uepak.oodle_inline_paks(str(self.dirs[v] / 'RomFS'))]
+        self.ue_inline_why = ''
+        if names := list(dict.fromkeys(os.path.basename(str(p)) for p in inline)):
+            self.ue_inline_why = f'{len(names)} version-11 Unreal pak(s) with the shaders inline in their cooked packages and Oodle-compressed ({", ".join(names)})'
+            say(f"{self.app_name}: {self.ue_inline_why}: the shader split decodes their entries with the game's own decoder built here (dmhost, DM_OODLE_HOST)")
         # Legacy Unreal paks with LZ5 blocks (DRAGON QUEST XI S): the files decoded by the game's own LZ5 on the device (device_ue_legacy), for a profile that opts in (ue_legacy_decode device)
         uld = self.g.get('ue_legacy_decode', '')
         if uld not in ('', 'device'): raise BuildError(f'{self.g.id}: ue_legacy_decode must be device or absent: {uld}')
@@ -940,7 +956,7 @@ class PhonePort(pipeline.Port):
             if getattr(self, 'glslc_why', ''): self.glslc_capture()   # shaders the game compiles at boot with its own GLSLC: the game's own compiler, here on the phone app or on the device
             if getattr(self, "ue_why", ""): self.device_ue()   # Unreal's shader code archives, decoded with the game's own Oodle (on the device, or here on the phone app) into <version dir>/ue_shaders before the split reads them
             nsp.split_shaders(PY, NXNATIVE, [self.dirs[v] / 'RomFS' for v in sv], [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, self.env, self.logs, self.g, bool(self.derived or self.provisional),
-                               oodle=getattr(self, 'oodle_run', None),   # Oodle-compressed archives: the game's own decoder (on the device, or here on the phone app)
+                               oodle=getattr(self, 'oodle_run', None) or (self.ue_inline_oodle if getattr(self, 'ue_inline_why', '') else None),   # Oodle-compressed archives: the game's own decoder (on the device, here on the phone app, or dmhost for the inline version-11 paks)
                                aoc=self.aoc)   # DLC with shaders of its own (Xenoblade Chronicles 3's archives)
         finally: self.device_oodle_end()
         self.dmsv = self.aw / 'shaders.dmsv'; kf = self.aw / 'shaders.dmsv.key'; cap = self.aw / 'captured_shaders'

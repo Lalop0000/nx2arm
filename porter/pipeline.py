@@ -551,6 +551,14 @@ class Port:
             try: Adb(self.tools['adb'], self.o.device or self.cfg.get('device'), log=say).pick()
             except (AdbError, KeyError) as e: raise BuildError(f"{self.app_name}'s shaders need preparation ({why}): the port runs the game's own code on "
                                                                f'the Android device, so connect it (adb) and port again ({e})') from e
+        # Version-11 paks with the shaders inline in their cooked packages and Oodle-compressed entries (Shin Megami Tensei 5 Vengeance): the split reads them itself (ue_legacy_jobs) and
+        # its oodle() serve mode needs the game's own decoder here (DM_OODLE_HOST) — the phone app's porter IS the device and runs it locally; a port from a computer needs the Mac host
+        # built for this game (make -C dm/host GAME=<id> dmhost), so stop with the word of it
+        inline = [p for v in self.versions for p in uepak.oodle_inline_paks(str(self.dirs[v] / 'RomFS'))]
+        if inline:
+            names = ', '.join(dict.fromkeys(os.path.basename(str(p)) for p in inline))
+            raise BuildError(f'{self.app_name}: {len(inline)} version-11 Unreal pak(s) keep the shaders inline in Oodle-compressed cooked packages ({names}): the shader split needs the '
+                             f"game's own decoder for them (dm/host/hle_oodle.c DM_OODLE_SERVE). The phone app's porter runs that decoder itself — port this game from the phone app")
 
         for k in (() if self.uel_why else ('ue_legacy',)) + (() if self.ue_why else ('ue_decode',)) + (() if self.oodle_why else ('oodle_packs',)):
             if src[k][0]: raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({src[k][1]}), which the Android port cannot run yet')
