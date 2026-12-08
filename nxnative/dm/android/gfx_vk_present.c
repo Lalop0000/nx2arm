@@ -2021,7 +2021,7 @@ static enum present_result present_window(vkimg_t *im, const int crop[4], double
     r = vkQueueSubmit(V.q, 1, &si, g_pfence[k]);
     if (r) { pthread_mutex_unlock(&g_vk_queue_mu); vk_lsfg_forget(); VKRED_ONCE(91, "present submit failed (%d)", r); return 0; }
     if (capture) vk_lsfg_submitted();
-    VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done_sem[idx], 1, &g_swap, &idx, NULL};
+    VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done_sem[k], 1, &g_swap, &idx, NULL};
     uint32_t pid = ++g_pace_id;
     VkPresentTimeGOOGLE ptm = {pid, period >= 0 ? pace_desired(period, generated, mode == PRESENT_AFTER_MIDPOINT) : 0};
     VkPresentTimesInfoGOOGLE pti = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &ptm};
