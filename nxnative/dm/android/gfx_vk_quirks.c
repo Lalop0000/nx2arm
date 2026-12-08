@@ -13,6 +13,7 @@ vk_gpu g_vk_gpu;
 static int adreno(const vk_gpu *g) { return g->vendor == VENDOR_QUALCOMM; }   // both drivers: Qualcomm's own and Mesa's Turnip
 static int mali(const vk_gpu *g) { return g->vendor == VENDOR_ARM; }
 static int powervr(const vk_gpu *g) { return g->vendor == VENDOR_IMG; }
+static int turnip(const vk_gpu *g) { return g->driver == VK_DRIVER_ID_MESA_TURNIP; }
 
 static const struct {
     enum vk_quirk q; const char *name, *setting; int (*match)(const vk_gpu *); const char *why;
@@ -46,6 +47,11 @@ static const struct {
     // which no device of theirs has been checked for
     {VQ_FEEDBACK_COPY, "feedback_copy", "DM_VK_QUIRK_FEEDBACK_COPY", powervr,
      "a draw that samples an attachment of its own pass reads what the pass drew only from a copy made before it"},
+    // Turnip (Mesa git-2648b2059f, Adreno 750, a Redmi 23117RK66C) with Teenage Mutant Ninja Turtles: Shredder's Revenge: ~4 minutes into play the driver crashed on the
+    // present thread (SIGSEGV at +0x40 in libvulkan_freedreno.so) while the frame pacing fed it a VK_GOOGLE_display_timing entry every frame and read its past-presentations
+    // back; without the timing the game played past that point (the pacing presents as plain FIFO, and the frame generation loses the display's clock on Turnip)
+    {VQ_NO_DTIMING, "no_dtiming", "DM_VK_QUIRK_NO_DTIMING", turnip,
+     "VK_GOOGLE_display_timing entries and queries stay off: the driver crashes on the present thread with the display-timing bookkeeping, the pacing presents as plain FIFO"},
 };
 _Static_assert(sizeof ROWS / sizeof *ROWS == VQ_COUNT, "one row a quirk");
 

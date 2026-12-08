@@ -14,6 +14,7 @@ enum vk_quirk {
     VQ_S2F_MASK,     // float(select(b, -1, 0)) rewritten as a float select at shader load (gfx_vk_shader.c spv_s2f_mask): the driver converts it as +1
     VQ_VB_REBIND,    // every draw binds its vertex buffers again (gfx_vk_exec_draws.inc): the driver loses them between draws that the bind cache sees as unchanged
     VQ_FEEDBACK_COPY,   // a draw that samples an attachment of its own pass samples a copy (gfx_vk_exec_draws.inc fb_mark); default of DM_VK_FEEDBACK_COPY
+    VQ_NO_DTIMING,      // VK_GOOGLE_display_timing stays unused: no desired-present times, no past-presentation queries (gfx_vk_present.c pace_desired, present_window)
     VQ_COUNT
 };
 

@@ -1600,6 +1600,7 @@ static uint64_t pace_snap(uint64_t t) {   // the first vsync at or after t on th
 }
 static uint64_t pace_desired(double period, int generated, int after_midpoint) {
     if (!V.has_dtiming || !g_swap) return 0;
+    if (vk_quirk(VQ_NO_DTIMING)) return 0;   // Turnip: the driver crashes on the present thread with the display-timing entries and the past-presentations query (gfx_vk_quirks.c); the pacing presents as plain FIFO
     if (g_pace_n % 30 == 0) { const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e)); }
     if (!g_refresh_ns || g_pace_n % 120 == 0) {
         VkRefreshCycleDurationGOOGLE rc; uint64_t was = g_refresh_ns;
@@ -2025,12 +2026,12 @@ static enum present_result present_window(vkimg_t *im, const int crop[4], double
     uint32_t pid = ++g_pace_id;
     VkPresentTimeGOOGLE ptm = {pid, period >= 0 ? pace_desired(period, generated, mode == PRESENT_AFTER_MIDPOINT) : 0};
     VkPresentTimesInfoGOOGLE pti = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &ptm};
-    if (V.has_dtiming) pi.pNext = &pti;
+    if (V.has_dtiming && !vk_quirk(VQ_NO_DTIMING)) pi.pNext = &pti;
     r = vkQueuePresentKHR(V.q, &pi);
 #ifdef DM_LINUX
     if (r >= VK_SUCCESS) atomic_fetch_add(&g_obs_pres, 1);   // DM_OBSERVE=1 (linux/observe.c): frames actually handed to the present
 #endif
-    if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket, generated);
+    if (V.has_dtiming && !vk_quirk(VQ_NO_DTIMING) && r >= 0) present_time_map(ptm.presentID, ticket, generated);
     pthread_mutex_unlock(&g_vk_queue_mu);
     if (r >= 0) {
         if (generated) ++g_generated_presented; else if (ticket) ++g_real_presented;
