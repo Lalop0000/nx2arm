@@ -266,6 +266,8 @@ void vk_init(void) {
         "VK_EXT_texel_buffer_alignment", "VK_EXT_4444_formats", "VK_KHR_shader_integer_dot_product", "VK_EXT_private_data"};
     for (unsigned i = 0; !v12 && i < sizeof promo12 / sizeof *promo12 && non < 64; i++) if (has_ext(ex, ne, promo12[i])) { on[non++] = promo12[i]; npromo++; }
     for (unsigned i = 0; !v13 && i < sizeof promo13 / sizeof *promo13 && non < 64; i++) if (has_ext(ex, ne, promo13[i])) { on[non++] = promo13[i]; npromo++; }
+    // the translator declares ViewportIndex outputs with the extension's capability (ShaderViewportIndexLayerEXT), which needs the extension enabled on 1.2 as well
+    if (v12 && non < 64 && has_ext(ex, ne, "VK_EXT_shader_viewport_index_layer")) on[non++] = "VK_EXT_shader_viewport_index_layer";
     // features: what the replay uses when the device has it. VkPhysicalDeviceVulkan11/12/13Features are valid only on a 1.2 / 1.3 device (a 1.1 driver ignores
     // them and nothing would be enabled); below that, the same features come through Vulkan 1.1's own structs and those of the extensions enabled above (xf)
     static const struct { const char *ext; VkStructureType s; } XF[] = {   // ext NULL: Vulkan 1.1 core, VkPhysicalDeviceVulkan11Features's members
@@ -303,6 +305,8 @@ void vk_init(void) {
     // imageless framebuffers need render pass 2 (gfx_vk_exec.c rp_get): core in 1.2, else its extension
     V.has_draw_count = v12 ? f12.drawIndirectCount : is_on(on, non, "VK_KHR_draw_indirect_count");
     V.has_imageless = v12 ? f12.imagelessFramebuffer : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGELESS_FRAMEBUFFER_FEATURES)[0] && is_on(on, non, "VK_KHR_create_renderpass2");
+    V.has_vp_out = is_on(on, non, "VK_EXT_shader_viewport_index_layer");
+    if (!V.has_vp_out) VKLOG("no VK_EXT_shader_viewport_index_layer: vertex shaders' ViewportIndex outputs are dropped");
     if (!V.has_imageless && !V.has_dynrender) die("[vk] the device has neither dynamic rendering nor imageless framebuffers with render pass 2: passes cannot be begun");
     if (!v13) VKLOG("Vulkan %u.%u device: %u extensions enabled for the features promoted to 1.2 / 1.3; dynamic rendering %s", VK_API_VERSION_MAJOR(V.props.apiVersion),
                     VK_API_VERSION_MINOR(V.props.apiVersion), npromo, V.has_dynrender ? "yes" : "no (render pass objects only)");
@@ -358,6 +362,14 @@ void vk_init(void) {
                 (unsigned long long)V.tbuf_align_uniform, V.tbuf_single_uniform ? "yes" : "no",
                 (unsigned long long)V.tbuf_align_storage, V.tbuf_single_storage ? "yes" : "no",
                 (unsigned long long)V.props.limits.minTexelBufferOffsetAlignment);
+          // DM_VK_X_TBUF_SINGLE=0 (start-up): the single-texel offsets are not used, so a buffer texture at an offset under the alignment is read from a copy (gfx_vk_tex.c
+          // vk_tbuf_view), as on a driver without them. Issue #707: Fire Emblem: Three Houses' eye tables sit 32 bytes past a multiple of 64; the Adreno 830 has no single-texel
+          // offsets and reads them from the copy with clean faces, an Adreno 840 shows black squares and noise on the faces: this tells whether its direct views are the cause
+          const char *e = getenv("DM_VK_X_TBUF_SINGLE");
+          if (e && !atoi(e) && (V.tbuf_single_uniform || V.tbuf_single_storage)) {
+              V.tbuf_single_uniform = V.tbuf_single_storage = 0;
+              VKLOG("texel buffer single-texel offsets not used (DM_VK_X_TBUF_SINGLE=0): buffer textures under the alignment are read from a copy");
+          }
       }
       int ctl = v13 ? f13.subgroupSizeControl : featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)[0];   // (enabled below with the rest of the chain)
       V.sg_size = sg.subgroupSize; V.sg_stages = sg.supportedStages; V.sg_ops = sg.supportedOperations; V.sg_quad_all = sg.quadOperationsInAllStages;
@@ -888,7 +900,9 @@ static void pool_copy_back(vkpool_t *p) {
 // A gralloc may refuse a BLOB of exactly ZC_CHUNK bytes: an OPPO Pad on Android 15 answers AHardwareBuffer_allocate with 3 (bad value) for 256 MB, so every 256 MB pool
 // fell back to the copied path (768 MB of GPU copies before each submission, 2 fps). The chunk is therefore probed once, before the first pool: ZC_CHUNK if this gralloc
 // takes it, else half of it, and so on down to 32 MB. A device that takes ZC_CHUNK is unchanged; one that refuses it gets its pools cut evenly instead of copied.
-// DM_VK_ZC_CHUNK_MB=<n> sets the chunk in MB and skips the probe
+// DM_VK_ZC_CHUNK_MB=<n> asks for the chunk in MB: the probe starts there, so a gralloc that refuses it halves the chunk as it would the default's
+// (a 1024 MB ask on the OnePlus SM8750's snapalloc refused: its allocator service aborts on a BLOB of 812 MB, and the game's 1 GiB pool then fell back
+// to a copied pool, whose GPU copy is refreshed before every submission)
 static uint64_t zc_probe(uint64_t size) {   // asks the gralloc for a BLOB of that size, and gives it back
     AHardwareBuffer_Desc d = {(uint32_t)size, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB,
         AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
@@ -899,10 +913,10 @@ static uint64_t zc_probe(uint64_t size) {   // asks the gralloc for a BLOB of th
 }
 static uint64_t zc_chunk_work_out(void) {   // the probe itself: a hardware buffer per size tried, on the thread that first needs it
     const char *e = getenv("DM_VK_ZC_CHUNK_MB"); long mb = e ? atol(e) : 0;
-    if (mb > 0) return (uint64_t)mb << 20;   // (asked for by hand: no probe, no line)
-    uint64_t v = ZC_CHUNK;
+    uint64_t want = mb > 0 ? (uint64_t)mb << 20 : ZC_CHUNK, v = want;
     for (; v > (1ull << 25) && !zc_probe(v); v /= 2) { }
-    if (v != ZC_CHUNK) LOG("[vk] this gralloc refuses %llu MB: memory pools are cut into %llu MB chunks", (unsigned long long)(ZC_CHUNK >> 20), (unsigned long long)(v >> 20));
+    if (v != want) LOG("[vk] this gralloc refuses %llu MB%s: memory pools are cut into %llu MB chunks", (unsigned long long)(want >> 20),
+                       mb > 0 ? " (DM_VK_ZC_CHUNK_MB)" : "", (unsigned long long)(v >> 20));
     return v;
 }
 static uint64_t zc_chunk(void) {
@@ -1163,8 +1177,10 @@ static int pool_back(vkpool_t *p, uint64_t serial) {
     }
     return rc;
 }
+static void cross_drop_pool(uint64_t base);
 void mtl_pool_del(const void *mem) {
     if (pool_log_on()) VKLOG("memory pool %p finalized (present %llu)", mem, (unsigned long long)mtl_last_fence());
+    cross_drop_pool((uint64_t)(uintptr_t)mem);
     for (;;) {   // every chunk of the pool
         pthread_mutex_lock(&g_lazy_mu); pthread_mutex_lock(&g_nest_mu); pthread_rwlock_wrlock(&g_pool_mu);   // (lock order: g_lazy_mu, g_nest_mu, g_pool_mu)
         int i = 0; while (i < g_npool && g_pool[i].base != (uint64_t)(uintptr_t)mem) i++;
@@ -1773,8 +1789,6 @@ void vk_img_barrier_all(VkCommandBuffer cb) {
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b, 0, NULL, 0, NULL);
 }
 void vk_gpu_wrote(uint64_t a, uint64_t n);
-// How much of [addr, addr+len) the chunk holding addr covers (0 when there is none): a pool over ZC_CHUNK is made of chunks, each with a buffer of its own, so a range that runs
-// over a chunk's end has no single buffer for it (vk_buf_at fails on it). The copy paths below do such a range in pieces, one per chunk.
 static uint64_t chunk_span(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     vkpool_t *p = vk_pool_of(addr, 1);   // the chunk the address is in (pool_find: the last pool by lo that starts at or below it)
     if (!p || !p->buf) return 0;
@@ -1786,52 +1800,72 @@ static uint64_t chunk_span(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceS
 // The same, for the callers outside this file: how much of [addr, addr+len) the chunk holding addr covers (0 when there is none). A range that runs over a chunk's end
 // has no single buffer for it (the paths that need one check the length against it and report the range as dropped)
 uint64_t vk_chunk_span(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) { return chunk_span(addr, len, buf, off); }
+
+static int pool_range_ok(uint64_t a, uint64_t n, uint64_t *first_ser, uint64_t *last_ser) {
+    if (!n || n > UINT64_MAX - a) return 0;
+    vkpool_t *p0 = vk_pool_of(a, 1); if (!p0 || !p0->buf || n > p0->end - a) return 0;
+    uint64_t fser = p0->serial, lser = p0->serial, done = p0->hi - a;
+    while (done < n) {
+        vkpool_t *p = vk_pool_of(a + done, 1);
+        if (!p || !p->buf || p->base != p0->base) return 0;
+        lser = p->serial;
+        done += p->hi - (a + done);
+    }
+    if (first_ser) *first_ser = fser;
+    if (last_ser) *last_ser = lser;
+    return 1;
+}
 void mtl_sub_copy(uint64_t src, uint64_t dst, uint64_t n) {
     VkBuffer sb, db; VkDeviceSize so, dof;
     if (!n) return;
-    if (vk_buf_at(src, n, &sb, &so) && vk_buf_at(dst, n, &db, &dof)) {   // the whole range fits in one buffer on each side: one copy
+    if (vk_buf_at(src, n, &sb, &so) && vk_buf_at(dst, n, &db, &dof)) {
         vk_end_pass_land();
         VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
         VkBufferCopy r = {so, dof, n}; vkCmdCopyBuffer(cb, sb, db, 1, &r);
         vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
         return;
     }
-    // a range that runs over a chunk's end: one copy per chunk, as far as both sides' chunks cover
-    for (uint64_t done = 0; done < n; ) {
-        VkBuffer cs, cd; VkDeviceSize co, cod;
-        uint64_t ns = chunk_span(src + done, n - done, &cs, &co), nd = chunk_span(dst + done, n - done, &cd, &cod);
-        if (!ns || !nd) { VKRED_ONCE(1, "buffer copy outside the memory pools (%#llx → %#llx, %llu bytes)", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n); return; }
-        uint64_t m = ns < nd ? ns : nd;   // the piece both sides' chunks cover
-        vk_end_pass_land();
-        VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
-        VkBufferCopy r = {co, cod, m}; vkCmdCopyBuffer(cb, cs, cd, 1, &r);
-        vk_img_barrier_all(cb); vk_gpu_wrote(dst + done, m);
-        done += m;
+    if (!pool_range_ok(src, n, NULL, NULL) || !pool_range_ok(dst, n, NULL, NULL) || (dst > src && dst < src + n)) {
+        VKRED_ONCE(1, "buffer copy outside the memory pools (%#llx → %#llx, %llu bytes)", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n); return;
     }
+    vk_end_pass_land();
+    VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
+    uint64_t done = 0;
+    while (done < n) {
+        vkpool_t *sp = vk_pool_of(src + done, 1), *dp = vk_pool_of(dst + done, 1);
+        if (!sp || !dp || !sp->buf || !dp->buf) break;
+        uint64_t sa = sp->hi - (src + done), da = dp->hi - (dst + done);
+        uint64_t step = n - done; if (sa < step) step = sa; if (da < step) step = da;
+        VkBufferCopy r = {(VkDeviceSize)(src + done - sp->lo + sp->boff), (VkDeviceSize)(dst + done - dp->lo + dp->boff), step};
+        vkCmdCopyBuffer(cb, sp->buf, dp->buf, 1, &r);
+        done += step;
+    }
+    vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
 }
 void mtl_sub_fill(uint64_t dst, uint64_t n, uint32_t value) {
     VkBuffer db; VkDeviceSize dof;
     if (!n) return;
-    if (vk_buf_at(dst, n, &db, &dof)) {   // the whole range fits in one buffer: one fill
+    if (vk_buf_at(dst, n, &db, &dof)) {
         vk_end_pass_land();
         VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
         vkCmdFillBuffer(cb, db, dof, n & ~3ull, value);
         vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
         return;
     }
-    for (uint64_t done = 0; done < n; ) {   // a range that runs over a chunk's end: one fill per chunk
-        VkBuffer fb; VkDeviceSize fo;
-        uint64_t m = chunk_span(dst + done, n - done, &fb, &fo);
-        if (!m) { VKRED_ONCE(2, "buffer fill outside the memory pools"); return; }
-        uint64_t f = m & ~3ull;   // a fill's size is a multiple of 4 (the last piece of a range that is not: the rest is left alone, as before)
-        if (!f) break;
-        vk_end_pass_land();
-        VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
-        vkCmdFillBuffer(cb, fb, fo, f, value);
-        vk_img_barrier_all(cb); vk_gpu_wrote(dst + done, f);
-        done += f;
+    if (!pool_range_ok(dst, n, NULL, NULL)) { VKRED_ONCE(2, "buffer fill outside the memory pools"); return; }
+    vk_end_pass_land();
+    VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
+    uint64_t done = 0, rem = n & ~3ull;
+    while (done < rem) {
+        vkpool_t *dp = vk_pool_of(dst + done, 1); if (!dp || !dp->buf) break;
+        uint64_t avail = dp->hi - (dst + done);
+        uint64_t step = rem - done < avail ? rem - done : avail;
+        if (step >= 4) vkCmdFillBuffer(cb, dp->buf, (VkDeviceSize)(dst + done - dp->lo + dp->boff), step & ~3ull, value);
+        done += step;
     }
+    vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
 }
+
 // an inline uniform update (UpdateUniformBuffer): the bytes are taken at record time, copied in GPU order from scratch memory
 // Inline uniform updates (UpdateUniformBuffer) are deferred instead of ending the render pass (as nvn_mtl.m's ubd_*): a copy cannot run inside a pass, and
 // ending it stores every attachment and loads it again in the next pass, which on a tiler is a round trip of the whole tile memory per update (Unity updates
@@ -1845,9 +1879,12 @@ void vk_end_pass_land(void);
 void vk_sub_update(uint64_t dst, const void *data, uint64_t n) {
     VkBuffer db, sb; VkDeviceSize dof, so;
     if (!n) return;
-    // only the first piece is looked up here: the update's range may run over a chunk's end, and the pieces are copied when the update lands (vk_ubd_land)
-    if (!vk_buf_at(dst, n, &db, &dof) && !chunk_span(dst, n, &db, &dof)) { VKRED_ONCE(3, "uniform update outside the memory pools"); return; }
-    // an update of exactly the range of a deferred one supersedes it: the older one goes (Unity rewrites the same few constant buffers before every draw,
+    if (!vk_buf_at(dst, n, &db, &dof)) {
+        vkpool_t *p0 = n <= UINT64_MAX - dst ? vk_pool_of(dst, 1) : NULL;
+        int ok = p0 && p0->buf && n <= p0->end - dst;
+        for (uint64_t d = ok ? p0->hi - dst : n; ok && d < n; ) { vkpool_t *p = vk_pool_of(dst + d, 1); if (!p || !p->buf || p->base != p0->base) ok = 0; else d += p->hi - (dst + d); }
+        if (!ok) { VKRED_ONCE(3, "uniform update outside the memory pools"); return; }
+    }   // an update of exactly the range of a deferred one supersedes it: the older one goes (Unity rewrites the same few constant buffers before every draw,
     // so the list keeps about one entry per buffer region, which keeps the landing to a few copies and the shadows cheap to build)
     for (int i = g_nubd - 1; i >= 0; i--) if (g_ubd[i].lo == dst && g_ubd[i].hi == dst + n) { free(g_ubd[i].own); memmove(&g_ubd[i], &g_ubd[i + 1], sizeof *g_ubd * (size_t)(g_nubd - i - 1)); g_nubd--; g_ubd_superseded++; break; }
     if (g_nubd == UBD_MAX) vk_end_pass_land();   // too many distinct ranges: they land now
@@ -1911,9 +1948,19 @@ void vk_ubd_land(VkCommandBuffer cb) {   // outside a render pass
         uint64_t dst = g_ubd[i].lo, n = g_ubd[i].hi - dst; VkBuffer db; VkDeviceSize dof;
         if (nvn_sparse_address_pool(dst, n) && !nvn_sparse_address_translate(dst, n, &dst)) { vk_readback_unknown(); continue; }
         if (vk_buf_at(dst, n, &db, &dof)) {
-            VkBufferCopy r = {g_ubd[i].so, dof, n}; vkCmdCopyBuffer(cb, g_ubd[i].sb, db, 1, &r); sub_gpu_wrote(dst, n);
-            continue;
-        }
+            VkBufferCopy r = {g_ubd[i].so, dof, n}; vkCmdCopyBuffer(cb, g_ubd[i].sb, db, 1, &r); sub_gpu_wrote(dst, n); vk_cross_invalidate(dst, n);
+        } else {
+            uint64_t done = 0; vkpool_t *p0 = vk_pool_of(dst, 1);
+            if (p0 && p0->buf && n <= p0->end - dst) {
+                while (done < n) {
+                    vkpool_t *p = vk_pool_of(dst + done, 1); if (!p || !p->buf || p->base != p0->base) break;
+                    uint64_t avail = p->hi - (dst + done), step = n - done < avail ? n - done : avail;
+                    VkBufferCopy r = {g_ubd[i].so + done, (VkDeviceSize)(dst + done - p->lo + p->boff), step};
+                    vkCmdCopyBuffer(cb, g_ubd[i].sb, p->buf, 1, &r);
+                    done += step;
+                }
+                if (done) { sub_gpu_wrote(dst, done); vk_cross_invalidate(dst, done); }
+            }       }
         for (uint64_t done = 0; done < n; ) {   // the update's range runs over a chunk's end: one copy per chunk
             uint64_t m = chunk_span(dst + done, n - done, &db, &dof);
             if (!m) break;
@@ -1923,6 +1970,243 @@ void vk_ubd_land(VkCommandBuffer cb) {   // outside a render pass
     g_ubd_landed += (uint64_t)g_nubd; g_nubd = 0; g_ubd_gen++;
 }
 int vk_ubd_overlaps(uint64_t a, uint64_t n) { for (int i = 0; i < g_nubd; i++) if (g_ubd[i].lo < a + n && a < g_ubd[i].hi) return 1; return 0; }
+// Pools over ZC_CHUNK are split into separate VkBuffers (chunks). Ranges that span a chunk boundary cannot be bound directly from one chunk:
+// Adreno / Turnip vertex fetch returns zeros past the first chunk's VkBuffer end (e.g. a mega-buffer's normal stream reading (0,0,0) -> normalize(0) = NaN).
+// A small LRU cache of device-local bridge buffers stitches the chunks via GPU vkCmdCopyBuffer, staying coherent with CPU writes (nvn_dirty write-protect
+// for static meshes; per-submission GPU refresh after repeated writes for streaming rings), GPU writes (vk_cross_invalidate), deferred inline updates
+// (vk_ubd_land), and pool finalization (cross_drop_pool).
+enum { CROSS_CAP = 16 };
+#define CROSS_MAX_ENTRY (64ull << 20)
+#define CROSS_MAX_TOTAL (128ull << 20)
+typedef struct {
+    uint64_t addr, len, pool_base, pool_end, first_serial, last_serial;
+    uint32_t pool_gen;
+    const void *dirty_span; uint64_t dirty_stamp;
+    int dirty_prot, dynamic, dirty_hits, gpu_dirty;
+    uint64_t sync_fence, last_use;
+    VkBuffer buf; VkDeviceMemory mem; VkDeviceSize cap;
+} cross_ent_t;
+static cross_ent_t g_cross[CROSS_CAP];
+static uint64_t g_cross_bytes, g_cross_seq, g_cross_copies, g_cross_hits;
+static int g_cross_live;
+static pthread_mutex_t g_cross_mu = PTHREAD_MUTEX_INITIALIZER;
+static int cross_copy_chunks(VkCommandBuffer cb, uint64_t addr, uint64_t len, VkBuffer dst, VkDeviceSize dst_off) {
+    uint64_t done = 0;
+    while (done < len) {
+        vkpool_t *p = vk_pool_of(addr + done, 1);
+        if (!p || !p->buf) return 0;
+        uint64_t avail = p->hi - (addr + done);
+        uint64_t step = len - done < avail ? len - done : avail;
+        VkBufferCopy r = {(VkDeviceSize)(addr + done - p->lo + p->boff), dst_off + done, step};
+        vkCmdCopyBuffer(cb, p->buf, dst, 1, &r);
+        done += step;
+    }
+    return 1;
+}
+static void cross_recount(void) {
+    int n = 0; for (int i = 0; i < CROSS_CAP; i++) if (g_cross[i].buf) n++;
+    __atomic_store_n(&g_cross_live, n, __ATOMIC_RELEASE);
+}
+static void cross_drop_pool(uint64_t base) {
+    if (!__atomic_load_n(&g_cross_live, __ATOMIC_ACQUIRE)) return;
+    VkBuffer fb[CROSS_CAP]; VkDeviceMemory fm[CROSS_CAP]; int nf = 0;
+    pthread_mutex_lock(&g_cross_mu);
+    for (int i = 0; i < CROSS_CAP; i++) if (g_cross[i].buf && g_cross[i].pool_base == base) {
+        fb[nf] = g_cross[i].buf; fm[nf] = g_cross[i].mem; nf++;
+        g_cross_bytes -= (uint64_t)g_cross[i].cap;
+        memset(&g_cross[i], 0, sizeof g_cross[i]);
+    }
+    cross_recount();
+    pthread_mutex_unlock(&g_cross_mu);
+    for (int i = 0; i < nf; i++) vk_defer_free_buffer(fb[i], fm[i]);
+}
+void vk_cross_invalidate(uint64_t a, uint64_t n) {
+    if (!n || a > UINT64_MAX - n || !__atomic_load_n(&g_cross_live, __ATOMIC_ACQUIRE)) return;
+    pthread_mutex_lock(&g_cross_mu);
+    for (int i = 0; i < CROSS_CAP; i++) {
+        cross_ent_t *e = &g_cross[i];
+        if (e->buf && e->addr < a + n && a < e->addr + e->len) e->gpu_dirty = 1;
+    }
+    pthread_mutex_unlock(&g_cross_mu);
+}
+static int cross_alloc_buf(VkDeviceSize cap, VkBuffer *ob, VkDeviceMemory *om) {
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, cap, POOL_USAGE, VK_SHARING_MODE_EXCLUSIVE};
+    VkBuffer b = VK_NULL_HANDLE; if (vkCreateBuffer(V.dev, &bi, NULL, &b)) return 0;
+    VkMemoryRequirements req; vkGetBufferMemoryRequirements(V.dev, b, &req);
+    uint32_t mt = vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, mt};
+    VkDeviceMemory m = VK_NULL_HANDLE;
+    if (vkAllocateMemory(V.dev, &ai, NULL, &m) || vkBindBufferMemory(V.dev, b, m, 0)) {
+        if (m) vkFreeMemory(V.dev, m, NULL);
+        vkDestroyBuffer(V.dev, b, NULL);
+        return 0;
+    }
+    *ob = b; *om = m; return 1;
+}
+int vk_cross_buf(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    if (!addr || !len || len > UINT64_MAX - addr) return 0;
+    vkpool_t *p = vk_pool_of(addr, 1);
+    if (!p || !p->buf || p->hi >= p->end || len <= p->hi - addr) return 0;
+    if (len > p->end - addr) len = p->end - addr;
+    if (len <= p->hi - addr) return 0;
+    // Align the cached entry's base down to 16 bytes (still >= p->lo, same host page) so sub-range offsets preserve 2/4/8/16-byte alignment.
+    uint64_t a0 = (addr & ~15ull) >= p->lo ? (addr & ~15ull) : addr;
+    uint64_t len0 = len + (addr - a0);
+    if (len0 > p->end - a0) len0 = p->end - a0;
+    if (len0 > CROSS_MAX_ENTRY) {
+        VKRED_ONCE(178, "cross-chunk buffer %#llx +%#llx exceeds the %llu MiB bridge cap: not bridged",
+                   (unsigned long long)addr, (unsigned long long)len, (unsigned long long)(CROSS_MAX_ENTRY >> 20));
+        return 0;
+    }
+    uint64_t fser = 0, lser = 0;
+    if (!pool_range_ok(a0, len0, &fser, &lser)) return 0;
+    uint32_t pgen = vk_pool_gen();
+    uint64_t sub_f = g_fence + 1;
+    VkBuffer fb[CROSS_CAP]; VkDeviceMemory fm[CROSS_CAP]; int nf = 0;
+    uint64_t rel_a[CROSS_CAP], rel_n[CROSS_CAP]; int nrel = 0;
+    int idx = -1, need_full = 0; uint64_t old_len = 0, tail_len = 0;
+    uint64_t pbase = p->base, pend = p->end, phi = p->hi;
+    pthread_mutex_lock(&g_cross_mu);
+    // 1. Existing covering entry (exact or sub-range)
+    for (int i = 0; i < CROSS_CAP; i++) {
+        cross_ent_t *e = &g_cross[i];
+        if (e->buf && e->pool_base == pbase && e->addr <= addr && addr + len <= e->addr + e->len) { idx = i; break; }
+    }
+    // 2. Existing same-base entry that can be extended/grown in place
+    if (idx < 0) {
+        for (int i = 0; i < CROSS_CAP; i++) {
+            cross_ent_t *e = &g_cross[i];
+            if (e->buf && e->pool_base == pbase && e->addr == a0) { idx = i; break; }
+        }
+    }
+    if (idx >= 0) {
+        cross_ent_t *e = &g_cross[idx];
+        uint64_t need_len = a0 == e->addr && len0 > e->len ? len0 : e->len;
+        // Verify chunk serials if the pool table changed since this entry was built
+        if (e->pool_gen != pgen) {
+            uint64_t ef = 0, el = 0;
+            int same = pool_range_ok(e->addr, need_len, &ef, &el) && ef == e->first_serial && el == e->last_serial;
+            e->pool_gen = pgen;
+            if (!same) { e->first_serial = ef; e->last_serial = el; need_full = 1; }
+        }
+        if (need_len > (uint64_t)e->cap) {
+            // Reallocate with headroom so minor size increments reuse one buffer
+            VkDeviceSize ncap = (VkDeviceSize)((need_len + (need_len >> 3) + 0xffffull) & ~0xffffull);
+            if (ncap > CROSS_MAX_ENTRY) ncap = CROSS_MAX_ENTRY;
+            if (ncap < need_len) ncap = need_len;
+            if (e->dirty_prot && e->len) { rel_a[nrel] = e->addr; rel_n[nrel] = e->len; nrel++; e->dirty_prot = 0; }
+            fb[nf] = e->buf; fm[nf] = e->mem; nf++;
+            g_cross_bytes -= (uint64_t)e->cap;
+            e->buf = VK_NULL_HANDLE; e->mem = VK_NULL_HANDLE; e->cap = 0;
+            // Evict LRU siblings if total cap would be exceeded
+            while (g_cross_bytes + (uint64_t)ncap > CROSS_MAX_TOTAL) {
+                int vic = -1;
+                for (int j = 0; j < CROSS_CAP; j++) if (j != idx && g_cross[j].buf && (vic < 0 || g_cross[j].last_use < g_cross[vic].last_use)) vic = j;
+                if (vic < 0) break;
+                if (g_cross[vic].dirty_prot && g_cross[vic].len) { rel_a[nrel] = g_cross[vic].addr; rel_n[nrel] = g_cross[vic].len; nrel++; }
+                fb[nf] = g_cross[vic].buf; fm[nf] = g_cross[vic].mem; nf++;
+                g_cross_bytes -= (uint64_t)g_cross[vic].cap;
+                memset(&g_cross[vic], 0, sizeof g_cross[vic]);
+            }
+            VkBuffer nb; VkDeviceMemory nm;
+            if (!cross_alloc_buf(ncap, &nb, &nm)) { memset(e, 0, sizeof *e); cross_recount(); pthread_mutex_unlock(&g_cross_mu); goto fail_cleanup; }
+            e->buf = nb; e->mem = nm; e->cap = ncap; g_cross_bytes += (uint64_t)ncap;
+            e->len = need_len; e->first_serial = fser; e->last_serial = lser; e->pool_gen = pgen;
+            need_full = 1;
+        } else {
+            if (e->gpu_dirty || vk_ubd_overlaps(e->addr, need_len)) need_full = 1;
+            else if (e->dynamic || !e->dirty_span) { if (e->sync_fence != sub_f) need_full = 1; }
+            else if (nvn_dirty_since_span(e->dirty_span, (const void *)(uintptr_t)e->addr, e->len, e->dirty_stamp)) {
+                need_full = 1;
+                if (++e->dirty_hits >= 3) {
+                    e->dynamic = 1;
+                    if (e->dirty_prot) { rel_a[nrel] = e->addr; rel_n[nrel] = e->len; nrel++; e->dirty_prot = 0; }
+                }
+            }
+            if (!need_full && need_len > e->len) { old_len = e->len; tail_len = need_len - e->len; }
+            e->len = need_len;
+            if (tail_len || need_full) { e->first_serial = fser; e->last_serial = lser; }
+        }
+    } else {
+        VkDeviceSize ncap = (VkDeviceSize)((len0 + (len0 >> 3) + 0xffffull) & ~0xffffull);
+        if (ncap > CROSS_MAX_ENTRY) ncap = CROSS_MAX_ENTRY;
+        if (ncap < len0) ncap = len0;
+        for (int i = 0; i < CROSS_CAP; i++) if (!g_cross[i].buf) { idx = i; break; }
+        if (idx < 0) {
+            for (int i = 0; i < CROSS_CAP; i++) if (idx < 0 || g_cross[i].last_use < g_cross[idx].last_use) idx = i;
+            if (g_cross[idx].dirty_prot && g_cross[idx].len) { rel_a[nrel] = g_cross[idx].addr; rel_n[nrel] = g_cross[idx].len; nrel++; }
+            fb[nf] = g_cross[idx].buf; fm[nf] = g_cross[idx].mem; nf++;
+            g_cross_bytes -= (uint64_t)g_cross[idx].cap;
+            memset(&g_cross[idx], 0, sizeof g_cross[idx]);
+        }
+        while (g_cross_bytes + (uint64_t)ncap > CROSS_MAX_TOTAL) {
+            int vic = -1;
+            for (int j = 0; j < CROSS_CAP; j++) if (j != idx && g_cross[j].buf && (vic < 0 || g_cross[j].last_use < g_cross[vic].last_use)) vic = j;
+            if (vic < 0) break;
+            if (g_cross[vic].dirty_prot && g_cross[vic].len) { rel_a[nrel] = g_cross[vic].addr; rel_n[nrel] = g_cross[vic].len; nrel++; }
+            fb[nf] = g_cross[vic].buf; fm[nf] = g_cross[vic].mem; nf++;
+            g_cross_bytes -= (uint64_t)g_cross[vic].cap;
+            memset(&g_cross[vic], 0, sizeof g_cross[vic]);
+        }
+        VkBuffer nb; VkDeviceMemory nm;
+        if (!cross_alloc_buf(ncap, &nb, &nm)) { cross_recount(); pthread_mutex_unlock(&g_cross_mu); goto fail_cleanup; }
+        g_cross[idx] = (cross_ent_t){.addr = a0, .len = len0, .pool_base = pbase, .pool_end = pend, .first_serial = fser, .last_serial = lser,
+            .pool_gen = pgen, .buf = nb, .mem = nm, .cap = ncap};
+        g_cross_bytes += (uint64_t)ncap;
+        need_full = 1;
+        cross_recount();
+        static int nlog; if (nlog++ < 8)
+            VKLOG("cross-chunk buffer bridge #%d: %#llx +%#llx across chunk end %#llx (%.1f MiB buffer, %.1f MiB cached)",
+                  nlog, (unsigned long long)a0, (unsigned long long)len0, (unsigned long long)phi,
+                  (double)ncap / 1048576.0, (double)g_cross_bytes / 1048576.0);
+    }
+    cross_ent_t snap = g_cross[idx];
+    g_cross[idx].last_use = ++g_cross_seq;
+    pthread_mutex_unlock(&g_cross_mu);
+    for (int i = 0; i < nrel; i++) nvn_dirty_release((const void *)(uintptr_t)rel_a[i], rel_n[i]);
+    for (int i = 0; i < nf; i++) vk_defer_free_buffer(fb[i], fm[i]);
+    if (need_full || tail_len) {
+        vk_end_pass_land();
+        VkCommandBuffer cb = vk_cmd();
+        vk_img_barrier_all(cb);
+        // Take the stamp before protecting and copy after, so any concurrent CPU write during or after protect bumps gen > stamp and triggers a refresh next bind.
+        const void *sp = snap.dirty_span; uint64_t ts = snap.dirty_stamp; int prot = snap.dirty_prot;
+        if (need_full && !snap.dynamic) {
+            sp = nvn_dirty_span((const void *)(uintptr_t)snap.addr, snap.len);
+            if (sp) { uint64_t now = nvn_dirty_now(); nvn_dirty_protect((const void *)(uintptr_t)snap.addr, snap.len); ts = now; prot = 1; }
+        } else if (tail_len && !snap.dynamic && sp) {
+            uint64_t nts = nvn_dirty_now();
+            nvn_dirty_protect((const void *)(uintptr_t)(snap.addr + old_len), tail_len);
+            if (!nvn_dirty_since_span(sp, (const void *)(uintptr_t)snap.addr, old_len, ts)) ts = nts;
+            prot = 1;
+        }
+        uint64_t cp_addr = need_full ? snap.addr : snap.addr + old_len;
+        uint64_t cp_len = need_full ? snap.len : tail_len;
+        VkDeviceSize cp_off = need_full ? 0 : (VkDeviceSize)old_len;
+        int ok = cross_copy_chunks(cb, cp_addr, cp_len, snap.buf, cp_off);
+        vk_img_barrier_all(cb);
+        pthread_mutex_lock(&g_cross_mu);
+        if (g_cross[idx].buf == snap.buf) {
+            if (ok) {
+                g_cross[idx].dirty_span = sp; g_cross[idx].dirty_stamp = ts; g_cross[idx].dirty_prot = prot;
+                g_cross[idx].gpu_dirty = 0; g_cross[idx].sync_fence = sub_f;
+                g_cross_copies++;
+            } else {
+                g_cross[idx].gpu_dirty = 1;
+            }
+        }
+        pthread_mutex_unlock(&g_cross_mu);
+        if (!ok) return 0;
+    } else {
+        g_cross_hits++;
+    }
+    *buf = snap.buf; *off = (VkDeviceSize)(addr - snap.addr);
+    return 1;
+fail_cleanup:
+    for (int i = 0; i < nrel; i++) nvn_dirty_release((const void *)(uintptr_t)rel_a[i], rel_n[i]);
+    for (int i = 0; i < nf; i++) vk_defer_free_buffer(fb[i], fm[i]);
+    return 0;
+}
 // GPU writes to pool memory (buffer copies and fills, texture → buffer copies, storage buffers of dispatches) whose submission may not have completed:
 // until it has, a CPU read of that memory (vk_ubd_read: a shadow, a handle in a uniform buffer) may see the bytes from before them or after them
 typedef struct { uint64_t lo, hi, fence; } gpuw_t;
@@ -1962,6 +2246,7 @@ void vk_gpu_wrote(uint64_t a, uint64_t n) {
     }
     g_gw[g_ngw++] = (gpuw_t){a, a + n, f};
     sub_gpu_wrote(a, n);
+    vk_cross_invalidate(a, n);
 }
 int vk_gpu_pending(uint64_t a, uint64_t n) {
     if (!n || a > UINT64_MAX - n || !g_ngw) return 0;

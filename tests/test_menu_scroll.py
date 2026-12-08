@@ -38,11 +38,16 @@ int dm_fps_opts(void) { return FPSO_DEFAULT; }
 const uint8_t *dm_overlay_font(void) { return font; }
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(void)x;(void)y;*s=1;return 0;}
+int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_exit_armed(void) { return 0; }
 int dm_menu_lossless_import_available(void) { return 1; }
 int dm_overlay_stretch(void) { return 0; }   // (the Fill screen row's live value)
+int dm_menu_btn_available(void) { return 1; }
+int dm_menu_btn_autohide(void) { return 0; }
 int dm_overlay_stick_zone(void) { return 0; }   // (the Stick area row's segments)
+int dm_overlay_display(void) { return 0; }   // (the Display row's segments)
+int dm_touch_passthrough(void) { return 0; }
 int dm_save_note(char *s,int n) { if(n)s[0]=0;return OVX_IDLE; }
 ''' + draw + menu + r'''
 int main(int argc,char **argv) {
@@ -70,14 +75,14 @@ int main(int argc,char **argv) {
             assert(actual==want); ink+=want;
         }
         assert(ink>0);free(expected);
-        state=(1<<19)|(((60-OV_OPACITY_MIN)/5)<<9)|(3<<13);   // Picture tab: the Sharpness slider is row 3 there
+        state=(1<<8)|(((60-OV_OPACITY_MIN)/5)<<9)|(3<<13);   // Game tab (bit 8): the Sharpness slider is body row 6 there
         memset(pixels,0,(size_t)w*h*4); ov_menu_panel(&cv,state,0);
         uint8_t *fixed=malloc((size_t)w*h*4);assert(fixed);memcpy(fixed,pixels,(size_t)w*h*4);
         float first[4],last[4];ov_menu_rowrect((float[4]){0,0,w,h},1,first);ov_menu_rowrect((float[4]){0,0,w,h},OVM_VIEW_ROWS-1,last);
         unsigned top=(unsigned)ceilf(first[1]),bottom=(unsigned)floorf(last[1]);
-        for(int position=0;position<=ov_menu_scroll_limit(2)*OVM_SCROLL_UNITS;position+=137) {
+        for(int position=0;position<=ov_menu_scroll_limit(1)*OVM_SCROLL_UNITS;position+=137) {
             memset(pixels,0,(size_t)w*h*4);ov_menu_panel(&cv,state,position);
-            float slot=ov_menu_scroll_slot(2,ov_menu_scroll_rows(position),3);
+            float slot=ov_menu_scroll_slot(1,ov_menu_scroll_rows(position),6);
             if (slot >= 1 && slot <= OVM_VISIBLE) {
                 float track[3]; ov_menu_track((float[4]){0,0,w,h},slot,track);
                 size_t knob=(size_t)(track[1])*w+(unsigned)(track[0]+.75f*track[2]);
@@ -117,15 +122,19 @@ int main(int argc,char **argv) {
 float dm_overlay_scale(void) { return 1; }
 int dm_overlay_layout(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s=1; return 0; }
+int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
 int dm_menu_lossless_import_available(void) { return 1; }
 int dm_overlay_stretch(void) { return 0; }   // (the Fill screen row's live value)
+static int menu_btn_available = 1;
+int dm_menu_btn_available(void) { return menu_btn_available; }
 enum { AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_ACTION_UP, AMOTION_EVENT_ACTION_MOVE,
        AMOTION_EVENT_ACTION_CANCEL, AMOTION_EVENT_ACTION_POINTER_DOWN, AMOTION_EVENT_ACTION_POINTER_UP };
 #define AMOTION_EVENT_ACTION_MASK 255
 #define AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT 8
 typedef struct { int32_t id; float x, y; } dm_front_pointer;   // front_input.h's pointer (jni.h is not on the host include path)
-static _Atomic int g_edit, g_set_sharp, g_sp_on, g_set_opacity = 60, g_set_fg_target = 60;
+static _Atomic int g_edit, g_set_sharp, g_sp_on, g_set_opacity = 60, g_set_fg_target = 60, g_set_display;
+static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int actions, last_action = -1;
 static void dm_overlay_redraw(void) {}
 static void dm_haptics_android_tap(void) {}
@@ -148,10 +157,13 @@ int main(void) {
         float W=screens[n][0], H=screens[n][1], p[4], r[4]; ov_menu_rect(W,H,p);
         assert(p[0]>=0 && p[1]>=0 && p[2]<=W && p[3]<=H);
         atomic_store(&g_menu_tab,1); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
-        assert(ov_menu_body_count(1)==7 && ov_menu_scroll_limit(1)==2);   // Game: mode, frame-rate pin, GPU turbo, Motion aiming and saves (7 rows, 2 to scroll)
-        assert(ov_menu_body_count(0)==6 && ov_menu_scroll_limit(0)==1);   // Gamepad: Stick area makes six without the audio action (issue #589)
-        for (int offset=0;offset<=ov_menu_scroll_limit(1);offset++) for (int slot=0;slot<OVM_VIEW_ROWS;slot++) {
-            ov_menu_rowrect(p,slot,r);
+        assert(ov_menu_body_count(1)==13 && ov_menu_scroll_limit(1)==8);   // Game: the fork's rows (pin, turbo, motion, framegen) + Display + saves (External resolution gated off here)
+        menu_btn_available=1;
+        assert(ov_menu_body_count(0)==8 && ov_menu_scroll_limit(0)==3);   // Gamepad: the app's rows without the gated audio action
+        menu_btn_available=0;
+        assert(ov_menu_body_count(0)==7 && ov_menu_scroll_limit(0)==2);
+        menu_btn_available=1;
+        for (int offset=0;offset<=2;offset++) for (int slot=0;slot<OVM_VIEW_ROWS;slot++) {           ov_menu_rowrect(p,slot,r);
             int row=slot==0?0:slot==OVM_VIEW_ROWS-1?OVM_ROWS-1:ov_menu_body_row(1,offset+slot-1);
             assert(ov_menu_scroll_row_at(r[0]+r[2]/2,r[1]+r[3]/2,W,H,1,offset)==row);
             assert(ov_menu_scroll_slot(1,offset,row)==slot);
@@ -169,26 +181,48 @@ int main(void) {
         touch(AMOTION_EVENT_ACTION_UP,x,y-.48f*rh,W,H);
         assert(atomic_load(&g_menu_scroll)==previous && actions==0); // release does not snap
         float fraction=ov_menu_scroll_rows(previous);
-        assert(ov_menu_scroll_rowrect(p,1,fraction,5,r));
+        assert(ov_menu_scroll_rowrect(p,1,fraction,4,r));
         x=r[0]+r[2]*.2f;y=r[1]+r[3]/2;
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);touch(AMOTION_EVENT_ACTION_UP,x,y,W,H);
-        assert(last_action==OVM_MOTION && actions==1); // hit test follows a fractionally shifted row (the Game tab's fifth body row)
+        assert(last_action==OVM_MOTION && actions==1); // hit test follows a fractionally shifted row (the Game tab's fourth body row)
         atomic_store(&g_menu_scroll,0);actions=0;
         ov_menu_rowrect(p,5,r);x=r[0]+r[2]*.2f;y=r[1]+r[3]/2;
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
         touch(AMOTION_EVENT_ACTION_MOVE,x,y-2.3f*rh,W,H);
         touch(AMOTION_EVENT_ACTION_UP,x,y-2.3f*rh,W,H);
-        assert(atomic_load(&g_menu_scroll)==2*OVM_SCROLL_UNITS && actions==0); // no accidental row activation on swipe (the Game tab scrolls two rows now)
-        atomic_store(&g_menu_tab,2); atomic_store(&g_menu_scroll,0);   // Picture tab: the frame-generation rows live here now
-        int goal_row = ov_menu_body_row(2, 4);
-        assert(ov_menu_item(2,goal_row)==OVM_FG_TARGET && ov_menu_scroll_rowrect(p,2,0,goal_row,r));
+        assert(atomic_load(&g_menu_scroll)>=2*OVM_SCROLL_UNITS && atomic_load(&g_menu_scroll)<=23*OVM_SCROLL_UNITS/10 && actions==0); // no accidental row activation on swipe (about two rows of scroll, unsnapped)
+        atomic_store(&g_menu_scroll,5*OVM_SCROLL_UNITS);   // the Game tab carries the frame-generation rows now: scroll them into view
+        int goal_row = ov_menu_body_row(1, 9);
+        assert(ov_menu_item(1,goal_row)==OVM_FG_TARGET && ov_menu_scroll_rowrect(p,1,5,goal_row,r));
         x=r[0]+r[2]-r[3]*.15f-ov_menu_fg_choice_width(r)*.5f; y=r[1]+r[3]/2;
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H); touch(AMOTION_EVENT_ACTION_UP,x,y,W,H);
         assert(atomic_load(&g_set_fg_target)==0 && actions==0);
         atomic_store(&g_menu_hi,goal_row); menu_key(DM_BTN_LEFT);
         assert(atomic_load(&g_set_fg_target)==60);
-        atomic_store(&g_menu_scroll,OVM_SCROLL_UNITS);   // FG_IMPORT is the 6th body row: one row of scroll reveals it
-        assert(ov_menu_scroll_rowrect(p,2,1,6,r)); x=r[0]+r[2]*.8f; y=r[1]+r[3]/2;
+        atomic_store(&g_menu_scroll,5*OVM_SCROLL_UNITS); actions=0;   // MODE is the 8th body row: five rows of scroll put it in view
+        assert(ov_menu_scroll_rowrect(p,1,5,8,r)); x=r[0]+r[2]*.8f; y=r[1]+r[3]/2;
+        touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H); touch(AMOTION_EVENT_ACTION_UP,x,y,W,H);
+        assert(last_action==OVM_MODE && actions==1); // the segment row's press reaches menu_do
+        fraction = 5.0f;   // the menu sits five rows scrolled: the Sharpness row is then the first visible body row
+        float sharp_track[3];
+        ov_menu_track(p,ov_menu_scroll_slot(1,fraction,6),sharp_track);
+        x=sharp_track[0];y=sharp_track[1];
+        touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
+        assert(atomic_load(&g_set_sharp)==0);
+        touch(AMOTION_EVENT_ACTION_MOVE,x+.74f*sharp_track[2],y+rh,W,H);
+        assert(atomic_load(&g_set_sharp)==75);
+        touch(AMOTION_EVENT_ACTION_UP,x+.74f*sharp_track[2],y+rh,W,H);
+        assert(atomic_load(&g_menu_scroll)==5*OVM_SCROLL_UNITS && actions==1);   // a slider drag does not scroll the panel
+        atomic_store(&g_menu_hi,6);menu_key(DM_BTN_LEFT);
+        assert(atomic_load(&g_set_sharp)==50);
+        atomic_store(&g_menu_scroll,0);actions=0;
+        ov_menu_rowrect(p,5,r);x=r[0]+r[2]*.2f;y=r[1]+r[3]/2;
+        touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
+        touch(AMOTION_EVENT_ACTION_MOVE,x,y-3.3f*rh,W,H);
+        touch(AMOTION_EVENT_ACTION_UP,x,y-3.3f*rh,W,H);
+        assert(atomic_load(&g_menu_scroll)>=3*OVM_SCROLL_UNITS && actions==0); // no accidental activation on a swipe (about three rows, unsnapped)
+        atomic_store(&g_menu_scroll,6*OVM_SCROLL_UNITS);actions=0;   // FG_IMPORT (the 11th body row) is visible at six rows scrolled
+        assert(ov_menu_scroll_rowrect(p,1,6,11,r)); x=r[0]+r[2]*.2f; y=r[1]+r[3]/2;
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H); touch(AMOTION_EVENT_ACTION_UP,x,y,W,H);
         assert(last_action==OVM_FG_IMPORT && actions==1);
         ov_menu_rowrect(p,5,r); x=r[0]+r[2]*.2f; y=r[1]+r[3]/2;
@@ -200,13 +234,16 @@ int main(void) {
         for (int i=0;i<OVM_ROWS*2;i++) {
             menu_key(DM_BTN_DOWN);
             int hi=atomic_load(&g_menu_hi);float offset=ov_menu_scroll_rows(atomic_load(&g_menu_scroll));
-            assert(ov_menu_item(2,hi)>=0 && ov_menu_scroll_rowrect(p,2,offset,hi,r));
-            if(hi>0 && hi<OVM_ROWS-1) {float slot=ov_menu_scroll_slot(2,offset,hi);assert(slot>=1 && slot+1<=OVM_VIEW_ROWS-1);}
+            assert(ov_menu_item(1,hi)>=0 && ov_menu_scroll_rowrect(p,1,offset,hi,r));   // (the Game tab: the keys walk its thirteen rows)
+            if(hi>0 && hi<OVM_ROWS-1) {float slot=ov_menu_scroll_slot(1,offset,hi);assert(slot>=1 && slot+1<=OVM_VIEW_ROWS-1);}
         }
-        atomic_store(&g_menu_scroll,OVM_SCROLL_UNITS); atomic_store(&g_menu_hi,6); menu_key(DM_BTN_A);
+        atomic_store(&g_menu_scroll,6*OVM_SCROLL_UNITS); atomic_store(&g_menu_hi,11); menu_key(DM_BTN_A);
         assert(last_action==OVM_FG_IMPORT);
-        menu_tab(0); assert(atomic_load(&g_menu_scroll)==0);
-        ov_menu_rowrect(p,2,r); float track[3]; ov_menu_track(p,2,track);
+        atomic_store(&g_menu_hi,13); menu_key(DM_BTN_A);
+        assert(last_action==OVM_IMPORT);
+        atomic_store(&g_menu_hi,7); menu_key(DM_BTN_RIGHT); assert(atomic_load(&g_set_display)==OV_FILL);   // the Display row: right and left step its value
+        menu_key(DM_BTN_LEFT); assert(atomic_load(&g_set_display)==OV_FIT);       menu_tab(0); assert(atomic_load(&g_menu_scroll)==0);
+        ov_menu_rowrect(p,4,r); float track[3]; ov_menu_track(p,4,track);
         x=track[0]; y=track[1];
         touch(AMOTION_EVENT_ACTION_DOWN,x,y,W,H);
         touch(AMOTION_EVENT_ACTION_MOVE,x+track[2],y-rh,W,H);

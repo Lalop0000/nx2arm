@@ -1444,7 +1444,7 @@ static int nvn_async(void) { static int on = -1; if (on < 0) { const char *e = g
 static void submit_now(NVNqueue *q, int n, const NVNcommandHandle *h);
 static _Atomic uint64_t g_fs_replay_ns;   // replay time accrued between JOB_PRESENTs so fstep_tick sees replay-thread saturation even when pq_ns hides it
 static void *replay_main(void *arg) {
-    (void)arg; pthread_setname_np(pthread_self(), "nvn replay"); dm_perf_replay_thread();
+    (void)arg; pthread_setname_np("nvn replay"); dm_perf_replay_thread();   // Darwin's form (one argument); dm/android/compat/include/darwin_compat.h maps it to the caller for the Android build
     { void crash_thread_init(void); crash_thread_init(); }   // the signal alternate stack is per thread (dm.h)
     uint64_t fs_racc = 0;
     for (;;) {
@@ -1621,8 +1621,10 @@ NVN(nvnWindowInitialize, NVNboolean, NVNwindow *w, const NVNwindowBuilder *b) {
     return 1;
 }
 NVN(nvnWindowGetPresentInterval, int, const NVNwindow *w) { return ((const win_t *)w)->interval; }   // Link's Awakening reads it back every frame
+static _Atomic uint64_t g_itv_changes;   // the game's own present interval changes so far (perf_android.c: a game that runs its own 60/30 controller)
+uint64_t dm_nvn_interval_changes(void) { return atomic_load(&g_itv_changes); }
 NVN(nvnWindowSetPresentInterval, void, NVNwindow *w, int v) {   // the caller in the log: where a 60 fps cut starts looking (Pokémon Legends: Z-A)
-    if (((win_t *)w)->interval != v) { char at[96]; crash_addr_str(at, sizeof at, (uint64_t)__builtin_return_address(0)); LOG("[nvn] the game sets present interval %d → %d (from %s)", ((win_t *)w)->interval, v, at); }
+    if (((win_t *)w)->interval != v) { atomic_fetch_add(&g_itv_changes, 1); char at[96]; crash_addr_str(at, sizeof at, (uint64_t)__builtin_return_address(0)); LOG("[nvn] the game sets present interval %d → %d (from %s)", ((win_t *)w)->interval, v, at); }
     ((win_t *)w)->interval = v;
 }
 NVN(nvnWindowSetCrop, void, NVNwindow *w, int x, int y, int ww, int hh) {

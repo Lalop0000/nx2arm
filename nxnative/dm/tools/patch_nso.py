@@ -90,7 +90,8 @@ BUILD_ID = d[0x40:0x50].hex()
 FS_STATE_OFF = 0
 if BUILD_ID in PATCHES['FRAME_STEP'] and NAME == 'main':
     FS_STATE_OFF = KEY_PAGE_OFF + 0x4000
-    PATCH_OFF = max(PATCH_OFF, (FS_STATE_OFF + 0x4000 + 0xFFFF) & ~0xFFFF)
+    if FAR: IMAGE_SIZE = FS_STATE_OFF + 0x4000   # patch area before the base: the state page is one more zero page of the image (the loaders map IMAGE_SIZE read-write; Astral Chain 1.0.1)
+    else: PATCH_OFF = max(PATCH_OFF, (FS_STATE_OFF + 0x4000 + 0xFFFF) & ~0xFFFF)
 cuts = list(PATCHES['CUTS'].get(BUILD_ID, []))
 # Retain the original ABI boundary at each registered observation site before cuts.
 # A checked BL -> NOP cut removes the call, not its caller-clobbered register contract.
@@ -548,11 +549,21 @@ def check_before_copy(insl, ctx, ld, idx):
     src, kl = m.group(1), insl.index(ld)
     def writes(p):   # capstone lists a compare's first operand as written (cmp w18,#4 at main+0x2dd8c30); it only sets the flags
         return set() if p.mnemonic in ('cmp', 'cmn', 'tst') else {'w' + p.reg_name(r)[1:] for r in p.regs_access()[1]}
+    def leaves_dispatch(q):
+        """True when the straight-line run from q holds no branch up to a plain b that jumps past the br (Unreal's out-of-line default case: madd x18 / add x18 / b <case end>).
+        Such a block writes the checked register but never reaches the check, so the write is harmless. Any other branch, or reaching the cmp, gives False."""
+        for r in range(q + 1, kl - 2):
+            x = insl[r]
+            if x.mnemonic == 'b': return x.operands[-1].imm > ctx[-1].address + 4   # past the br: a b to the add or the br would still dispatch on the block's x18
+            if x.mnemonic in ('br', 'blr', 'ret', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or x.mnemonic.startswith('b.'): return False
+        return False
     for q in range(kl - 3, max(0, kl - 64) - 1, -1):
         p = insl[q]
         mm = re.fullmatch(r'(w\d+), (w\d+)', p.op_str) if p.mnemonic == 'mov' else None
         if mm and mm.group(1) in idx and mm.group(2) == src: break
-        if writes(p) & (idx | {src}): return None
+        w = writes(p)
+        if w & idx: return None
+        if w & {src} and not leaves_dispatch(q): return None
     else: return None
     return ctx[k - 2]
 def jump_offsets(insl, j, copy_first=False, far_base=False):
@@ -1052,7 +1063,7 @@ for off, oid, ow, why in obs:
 FRAME_STEP = PATCHES['FRAME_STEP']
 RENDER_SCALE = 0   # 1 = the build has a render-scale stub (state +0x10): the fixups table says so (RENDER_SCALE), and the iOS launcher offers the setting (dm/games/settings.tsv)
 if BUILD_ID in FRAME_STEP and NAME == 'main':
-    assert not FAR and FS_STATE_OFF % 0x1000 == 0 and FS_STATE_OFF + 0x40 <= PATCH_OFF and not any(IMG[FS_STATE_OFF:]), 'frame step state page'
+    assert FS_STATE_OFF % 0x1000 == 0 and (FS_STATE_OFF + 0x40 <= IMAGE_SIZE if FAR else FS_STATE_OFF + 0x40 <= PATCH_OFF) and not any(IMG[FS_STATE_OFF:]), 'frame step state page'
     def fs_site(off, orig):
         ob = bytes.fromhex(orig)
         assert IMG[off:off + len(ob)] == ob, f'frame step original bytes mismatch {off:#x}: {bytes(IMG[off:off + len(ob)]).hex()}'

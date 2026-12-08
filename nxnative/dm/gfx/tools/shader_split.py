@@ -503,6 +503,13 @@ def kt_gz(d, chunk=0x10000):
         o = (o + s + 0x7f) & ~0x7f
     return b''.join(out)
 
+def gunzip(d):
+    """A whole-file gzip stream (RFC 1952, magic 1f 8b; BlazBlue Centralfiction keeps its 341 BNSH as RomFS gzip/shader/*.bnshgz, which the game inflates with nn::util::DecompressGzip
+    at load, and every other file of its RomFS as a .pacgz): → the inflated data, members one after another, or None when d does not inflate whole"""
+    import gzip
+    try: return gzip.decompress(d) or None   # (b"" inflates to b"")
+    except (OSError, EOFError, zlib.error): return None
+
 def gust_gz(d):
     """Gust's chunked zlib (Atelier Ryza DX: 156 of its 4,112 *.elixir.gz files, among them PostEffect/pe_pack.elixir.gz with the post effects' 162 GLSLC outputs; the other 3,956 are plain
     'CRAE' archives): chunks of a u32 stored length and one zlib stream (16 KB inflated, the last shorter) until a zero length, which ends the file. → the inflated data, or None when d is
@@ -1481,8 +1488,8 @@ def ue_legacy_jobs(files, parts=64, *, archive_paks=()):
     shaders in its cooked packages, cooked with the shared material shader code off): the engine mounts them all as one view, and a patch pak (name ending in _P.pak) wins over the others
     for the same path. Version 8 reads shader archives (Unreal 4.22, Minecraft Dungeons) and the shaders a game keeps inline instead (Trials of Mana: .uexp and GlobalShaderCache-*.bin),
     and orders patches by the numeric suffix before _P. A pak of an archive version (archive_paks) is left to the archive step: a cook shares its material shader code or does not for the
-    whole cook, so a pak beside an archive pak keeps its shaders in the archives too.
-    → ([(pak path, rel, (UE_LEGACY, names)), …] in about equal raw sizes, the pak paths taken)"""
+    whole cook, so a pak beside an archive pak keeps its shaders in the archives too.   → ([(pak path, rel, (UE_LEGACY, names)), …] in about equal raw sizes, the pak paths taken)"""
+    inline = uepak.inline_set(p for p, _ in files if p.endswith('.pak'))   # inline version 11 paks, decided for the whole RomFS (uepak.inline_set: ASTRONEER)
     def pak_priority(p, rel):
         try:
             with open(p, 'rb') as f: version = uepak.pak_version(f)
@@ -1525,7 +1532,7 @@ def ue_legacy_shaders(path, rel, names, out):
     pk = _PAKS.get(path) or _PAKS.setdefault(path, uepak.Pak(path))
     dec = ue_legacy_decoded(path, rel)
     for name in names:
-        if dec is not None and pk.files[name]['method'] == 'LZ5':
+        if dec is not None and pk.version in uepak.LEGACY and pk.files[name]['method'] == 'LZ5':
             if name not in dec[1]: continue   # decoded on the device and holds no shader record (hle_oodle.c ue_has_shader)
             o, n = dec[1][name]; dec[0].seek(o); d = dec[0].read(n)
             if len(d) != n or n != pk.files[name]['raw']: red(f'/{rel}#{name}: the file decoded on the device is cut short ({len(d)} of {pk.files[name]["raw"]} bytes)')
@@ -1547,7 +1554,7 @@ def ue_legacy_decoded(path, rel):
     A DLC pak (rel aoc/<index>/…, DM_SPLIT_AOC) has its file in <id>_build/aoc_ue_legacy/<rel after aoc/ with / as __>.dec (porter device_ue_legacy).
     An LZ5 file not in it holds no shader record. None: no such file (the Mac decodes through the host, oodle). → (open file, {name: (offset, length)})"""
     if path in _UEL_DEC: return _UEL_DEC[path]
-    ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\/')
+    ap = os.path.abspath(path); romfs = ap[:len(ap) - len(rel)].rstrip('\\/')
     if rel.startswith('aoc/'): p = os.path.join(romfs, 'aoc_ue_legacy', rel[len('aoc/'):].replace('/', '__') + '.dec')
     else: p = os.path.join(os.path.dirname(romfs), 'ue_legacy', rel.replace('/', '__') + '.dec')
     if not os.path.isfile(p): _UEL_DEC[path] = None; return None
@@ -1603,28 +1610,27 @@ def ue_inline_shaders(d, label, out):
         try: s = z.decompress(d[i:i + n])
         except zlib.error: continue
         if z.eof and not z.unused_data and s[:4] == b'LSLG': take(s, i)
+    import lz4.block   # (requirements.txt; imported here, not under the decode's except, so a missing module stops the split instead of skipping every LZ4 record)
     for m in re.finditer(b'LSLG', d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
         if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]):
             take(d[i:i + n], i)
             continue
-        if i < 5:
-            continue
-        for start, literals in _ue_lz4_starts(d, i):
-            size = struct.unpack_from('<I', d, start - 4)[0]
-            end = start + size
-            if end < i + literals or end + 5 > len(d):
-                continue
-            raw, frequency = struct.unpack_from('<IB', d, end)
-            if not size < raw <= min(MAX_UE_SHADER_SIZE, size * 255) or frequency not in uepak.FREQ:
-                continue
-            try:
-                shader = lz4.block.decompress(d[start:end], uncompressed_size=raw)
-            except lz4.block.LZ4BlockError:
-                continue
-            if len(shader) == raw and take(shader, start, frequency):
-                break
-
+        if i >= 5:   # the device decode's layout: [i32 compressed size][LZ4 block][i32 raw size][frequency byte], the token before the first literals
+            for start, literals in _ue_lz4_starts(d, i):
+                size = struct.unpack_from('<I', d, start - 4)[0]
+                end = start + size
+                if end < i + literals or end + 5 > len(d):
+                    continue
+                raw, frequency = struct.unpack_from('<IB', d, end)
+                if not size < raw <= min(MAX_UE_SHADER_SIZE, size * 255) or frequency not in uepak.FREQ:
+                    continue
+                try:
+                    shader = lz4.block.decompress(d[start:end], uncompressed_size=raw)
+                except lz4.block.LZ4BlockError:
+                    continue
+                if len(shader) == raw and take(shader, start, frequency):
+                    break
 def ue_modern_pack(path):
     """Whether the file is an Unreal modern pak (version 11) or an IoStore container (.utoc / .ucas): the shaders of a modern Unreal game live in the shader code archives the decode stage
     wrote (ue_shaders), not in the file, and these are the biggest files of its RomFS (FINAL FANTASY RESONANCE's are 8.9 GB) — reading them whole finds nothing and fills the device's
@@ -2321,6 +2327,7 @@ def scan_file(args):
         return rel, uniq_keys(found), var_pairs(found), trees
     d = unzs(path) if head[:4] == ZSTD_MAGIC else read_whole(path)   # by the magic: Paper Mario: The Thousand-Year Door names its zstd files .zst (8,726, its shaders among them)
     if head[4:5] == b'\x78' and path.endswith('.gz') and (z := gust_gz(d)) is not None: d = z   # Gust's chunked zlib, before the shader prefilter
+    if head[:2] == b'\x1f\x8b' and (z := gunzip(d)) is not None: d = z   # a whole-file gzip stream (gunzip), before the shader prefilter
     if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC) and not isinstance(d, mmap.mmap): d = unsized(d, '/' + rel)   # a size-prefixed frame (unsized): Kirby and the Forgotten Land keeps its BNSH in 7,201 .cmp files; read raw, the split found 121 of its 27,297 shaders (a mapped file is not copied for it)
     if d[:4] == b'Yaz0': d = yaz0(d)
     if d[:8] == DBX:   # whole-file DrinkBox SHADERS container (also after decompression)

@@ -25,11 +25,14 @@ class OverlayLayout(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include "overlay_layout.h"
-static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, ui_zh;
+static int custom_faces, custom_a, custom_x, hidden_ctl = -1, audio_available, menu_btn_available = 1, ui_zh;
 int dm_ui_zh(void) { return ui_zh; }
+static int extra_available = 1;
+int dm_menu_external_size_available(void) { return extra_available; }
 int dm_menu_audio_available(void) { return audio_available; }
-static int import_available;
+static int import_available = 1;
 int dm_menu_lossless_import_available(void) { return import_available; }
+int dm_menu_btn_available(void) { return menu_btn_available; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
 int dm_overlay_dpi(void) { return 0; }
@@ -99,27 +102,33 @@ int main(void) {
     assert(ov_drag_pos(1100, 600, 1013, 50) == 506.5f);
     assert(ov_drag_pos(1100, 505, 1013, 50) == 508);
 
-    // 五页：手柄、游戏、画面、计数、样式；超分/锐度/插帧都集中在画面页
+    // Four tabs (fourteen logical rows each, five visible with scrolling): the Game tab carries the fork's rows (pin, GPU turbo, Motion, frame generation)
+    // between the rate and picture rows, and External resolution last; Gamepad has Touch input and Menu button after Show gamepad, and Audio output (when available)
     assert(ov_menu_item(0, OVM_ROWS - 1) == OVM_RESUME);
-    assert(OVM_TABS == 5);
-    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_MODE && ov_menu_item(1, 3) == OVM_PIN && ov_menu_item(1, 4) == OVM_OC && ov_menu_item(1, 5) == OVM_MOTION && ov_menu_item(1, 6) == OVM_EXPORT && ov_menu_item(1, 7) == OVM_IMPORT);
-    assert(ov_menu_item(2, 1) == OVM_SR && ov_menu_item(2, 2) == OVM_STRETCH && ov_menu_item(2, 3) == OVM_SHARP && ov_menu_item(2, 4) == OVM_FRAMEGEN && ov_menu_item(2, 5) == OVM_FG_TARGET);
-    assert(ov_menu_item(0, 3) == OVM_EDIT && ov_menu_item(0, 4) == OVM_ZONE && ov_menu_item(0, 5) == OVM_RUMBLE);
-    audio_available = 0;
-    assert(ov_menu_item(0, 7) == -1);
+    assert(ov_menu_item(1, 1) == OVM_FPS && ov_menu_item(1, 2) == OVM_PIN && ov_menu_item(1, 3) == OVM_OC && ov_menu_item(1, 4) == OVM_MOTION && ov_menu_item(1, 5) == OVM_SR && ov_menu_item(1, 6) == OVM_SHARP && ov_menu_item(1, 7) == OVM_DISPLAY && ov_menu_item(1, 8) == OVM_MODE && ov_menu_item(1, 9) == OVM_FRAMEGEN && ov_menu_item(1, 10) == OVM_FG_TARGET && ov_menu_item(1, 11) == OVM_FG_IMPORT && ov_menu_item(1, 12) == OVM_EXPORT && ov_menu_item(1, 13) == OVM_IMPORT && ov_menu_item(1, 14) == OVM_EXTERNAL_SIZE);
+    assert(ov_menu_item(0, 1) == OVM_OVERLAY && ov_menu_item(0, 2) == OVM_TOUCH && ov_menu_item(0, 3) == OVM_MENU_BTN && ov_menu_item(0, 4) == OVM_OPACITY && ov_menu_item(0, 5) == OVM_EDIT && ov_menu_item(0, 6) == OVM_ZONE && ov_menu_item(0, 7) == OVM_RUMBLE);
+    menu_btn_available = 0;
+    assert(ov_menu_item(0, 3) == -1);
+    menu_btn_available = 1;   audio_available = 0;
+    assert(ov_menu_item(0, 9) == -1);
     audio_available = 1;
-    assert(ov_menu_item(0, 7) == OVM_AUDIO && ov_menu_item(0, 6) == OVM_PAD);
-    assert(ov_menu_item(2, OVM_ROWS - 2) == -1);
+    assert(ov_menu_item(0, 8) == OVM_PAD && ov_menu_item(0, 9) == OVM_AUDIO && ov_menu_item(0, 10) == -1);
     import_available = 1;
-    assert(ov_menu_item(2, 6) == OVM_FG_IMPORT);
-    assert(ov_menu_item(2, OVM_ROWS - 1) == OVM_RESUME);
-    ui_zh = 0;
-    assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Picture")
-           && !strcmp(OVM_TAB_NAMES[3], "Counter") && !strcmp(OVM_TAB_NAMES[4], "Style"));
+    assert(ov_menu_item(1, 11) == OVM_FG_IMPORT);
+    assert(ov_menu_item(3, OVM_ROWS - 2) == -1);   ui_zh = 0;
+    assert(!strcmp(OVM_TAB_NAMES[0], "Gamepad") && !strcmp(OVM_TAB_NAMES[1], "Game") && !strcmp(OVM_TAB_NAMES[2], "Counter")
+           && !strcmp(OVM_TAB_NAMES[3], "Style"));
     assert(!strcmp(TR("Resume", "继续游戏"), "Resume"));
     ui_zh = 1;
     assert(!strcmp(TR("Resume", "继续游戏"), "继续游戏"));
     ui_zh = 0;
+    extra_available = 1;
+    assert(ov_menu_item(1, 14) == OVM_EXTERNAL_SIZE && OVM_VIEW_ROWS == 7);
+    float panel[4], hit[4]; ov_menu_rect(1280, 720, panel);
+    int offset = ov_menu_scroll_limit(1), last_row = ov_menu_body_row(1, ov_menu_body_count(1) - 1);
+    assert(ov_menu_scroll_rowrect(panel, 1, offset, last_row, hit));
+    assert(ov_menu_scroll_row_at(hit[0]+hit[2]/2, hit[1]+hit[3]/2, 1280, 720, 1, offset) == last_row);
+    extra_available = 0;
     const float screens[][2] = {{915, 412}, {1216, 760}, {2400, 1080}, {1080, 2400}};
     for (unsigned s = 0; s < sizeof screens / sizeof screens[0]; s++) {
         float W = screens[s][0], H = screens[s][1], step = H / OVE_GRID_ROWS, p[4];
@@ -128,9 +137,9 @@ int main(void) {
             float r[4]; ov_menu_rowrect(p, slot, r);
             assert(ov_menu_row_at(r[0] + r[2] / 2, r[1] + r[3] / 2, W, H) == slot);
         }
-        const int target = 5;
-        float slot = ov_menu_scroll_slot(2, ov_menu_scroll_limit(2), target), r[4];
-        assert(ov_menu_fg_choice(ov_menu_item(2, target)));
+        const int target = 10;   // the Game tab's frame-generation target row (OVM_FG_TARGET)
+        float slot = ov_menu_scroll_slot(1, ov_menu_scroll_limit(1), target), r[4];
+        assert(ov_menu_fg_choice(ov_menu_item(1, target)));
         ov_menu_rowrect(p, slot, r);
         float end = r[0] + r[2] - r[3] * 0.15f, width = ov_menu_fg_choice_width(r);
         assert(ov_menu_fg_choice_at(end - 1.5f * width, p, slot) == 0);

@@ -13,7 +13,7 @@ with — the game is not missing on Android.
 
 These have an official Android release too, and are ported here anyway: Unpacking.
 
-**116 / 217 ported**
+**118 / 219 ported**
 
 This file is generated: `python3 docs/gen_tables.py` reads the profiles and writes it. The facts
 in a row are the profile's own — the name and the version from `game.tsv`, the status, the note
@@ -35,8 +35,9 @@ the author of the commit that introduced them.
 - [ ] ANIMAL WELL · `010020D01AD24000` · 1.0.10
 - [x] APE OUT · `01005B100C268000` · experimental · v262144 Retroid Pocket Nova RPN (Snapdragon 8 Gen 2, Adreno 740, Android 16)
 - [x] Apollo Justice: Ace Attorney Trilogy · `010020D01B890000` · wip · v0 OnePlus 8 IN2010 (Snapdragon 865, Adreno 650) · ported by @armyja
-- [x] ASTRAL CHAIN · `01007300020FA000` · experimental · 1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip)
+- [x] ASTRAL CHAIN · `01007300020FA000` · playable · 1.0.1 AYN Odin 2 (Adreno 740, Android 13, Turnip)
 - [x] ASTRONEER · `0100E63013E60000` · playable · v2359296 POCO F8 Pro 2510DPC44G (Snapdragon 8 Elite, Adreno 830, Android 17)
+- [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · experimental · v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000` · playable · v65536 AYN Odin 2 (Snapdragon 8 Gen 2, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8)
 - [ ] Balatro · `0100CD801CE5E000` · 1.1.3
 - [ ] Bastion · `010038600B27E000` · 1.0.0
@@ -46,6 +47,7 @@ the author of the commit that introduced them.
 - [ ] Bayonetta 3 · `01004A4010FEA000` · 1.2.0
 - [ ] Big Brain Academy: Brain vs. Brain · `0100620012D6E000` · 1.2.0
 - [x] Blasphemous 2 · `010040801A4C8000` · playable · update 1.0.8 · 60 fps · ported by @shirai91
+- [x] BlazBlue Centralfiction Special Edition · `0100EE800C93E000` · playable · v65536 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
 - [ ] Brain Memory Training Academy · `0100F5D01DA3A000` · 1.0.0
 - [ ] Burnout Paradise Remastered · `0100DBF01000A000` · 1.0.0
 - [x] Captain Toad: Treasure Tracker · `01009BF0072D4000` · playable · update 1.4.2 · 60 fps · ported by @shirai91
@@ -71,7 +73,7 @@ the author of the commit that introduced them.
 - [x] Donkey Kong Country Returns HD · `01009D901BC56000` · playable · update 1.1.0 · 60 fps · ported by @shirai91
 - [ ] Donkey Kong Country: Tropical Freeze · `0100C1F0051B6000` · 1.0.2
 - [ ] DOOM 3 · `010029D00E740000` · 1.0.5
-- [x] Dr Kawashima's Brain Training for Nintendo Switch (Korea) · `010062200D392000` · boots · v0 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16)
+- [x] Dr Kawashima's Brain Training for Nintendo Switch (Korea) · `010062200D392000` · boots · v0 Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) · ported by @zFitness
 - [ ] DRAGON BALL: Sparking! ZERO · `010035F022078000` · 2.0.76 · 60 fps
 - [ ] DRAGON QUEST BUILDERS 2 · `010042000A986000` · 1.7.3d
 - [x] DRAGON QUEST I & II HD-2D Remake · `0100D7C01F254000` · experimental · v131072 Xiaomi 15 (Adreno 830) · ported by @ErPeiGuo
@@ -175,7 +177,7 @@ the author of the commit that introduced them.
 - [x] Silver Pines · `0100D5B026844000` · playable · v131072 POCO X3 Pro (Snapdragon 860, Adreno 640, Android 13), community test · ported by @zfitness
 - [ ] Sonic Superstars · `01008F701C074000` · 1.1.8
 - [x] South Park: The Stick of Truth · `010043600B6A6000` · playable · base game 1.0.0 · 30 fps · a Vulkan 1.3 driver is needed (Turnip packed on the Adreno 640) · ported by @Absenti
-- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · experimental · v0 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8) · ported by @rospec14
+- [x] STAR OCEAN First Departure R · `0100EBF00E702000` · playable · v0 AYN Odin 2 (Snapdragon 8 Gen 2 QCS8550, Adreno 740, Android 13; Mesa Turnip KIMCHI v26.0.0_R8) · ported by @rospec14
 - [ ] SteamWorld Dig · `01009320084A4000` · 1.12.0
 - [ ] SteamWorld Dig 2 · `0100CA9002322000` · 4.1.1
 - [ ] SteamWorld Heist II · `010089C01E9CA000` · 1.5.1

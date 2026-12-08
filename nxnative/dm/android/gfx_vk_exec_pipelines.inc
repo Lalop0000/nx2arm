@@ -130,8 +130,7 @@ static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
 // ---- pipeline prewarm: every pipeline the game needed is recorded (DM_ROOT/vk_pipelines.bin) and made again at the next boot on background
 // threads, before the game reaches it, so a scene seen once never stalls a frame on a pipeline compile again (the driver's compile, not the
 // pipeline cache's lookup, is the cost: tens of milliseconds per pipeline on Adreno). DM_VK_NOPREWARM=1 turns it off.
-#define PIPE_MAGIC 0x34455050u   // "PPE4"; NVN alpha test (atest/aref) joined the pipeline key
-// debug_mode shifted the key's fields without changing its padded size; PPE1 prewarm records otherwise decoded as 76 colour targets and crashed Adreno at startup.
+#define PIPE_MAGIC 0x34455050u   // "PPE4"; the alpha test (atest, aref) is in the key. PPE3: geometry effects/rasterization have separate pipeline keys/ debug_mode shifted the key's fields without changing its padded size; PPE1 prewarm records otherwise decoded as 76 colour targets and crashed Adreno at startup.
 static FILE *g_prec;
 // The records are written by a thread of their own: a flush to the app's files folder (FUSE) took tens of milliseconds, and made under g_pipe_mu it held up the replay's
 // pipeline lookups (a 66 ms frame with no pipeline built in it)
@@ -158,29 +157,29 @@ static void pipe_record(const pkey *k) {   // (under g_pipe_mu: only queued here
     if (g_precq_n < PREC_Q) g_precq[g_precq_n++] = *k;   // (a full queue drops the record: that pipeline is only not prewarmed next time)
     pthread_cond_signal(&g_precq_cv); pthread_mutex_unlock(&g_precq_mu);
 }
-// Records of earlier hosts, converted on load so a host update keeps what a device met (23 Nov). PPE2 (992-byte keys): no gs_split, so um/im sat at 944;
-// PPE1 (992 bytes too): no debug_mode either, so the fields after bias_en sat 4 bytes earlier (b925ca9). Both checked against the trees that wrote them.
-// PPE3 (1000 bytes): the pre-alpha-test layout, before Astral Chain's atest/aref joined the key's tail (529f0b70).
+// Records of earlier hosts, converted on load so a host update keeps what a device met (23 Nov). PPE3 (1000-byte keys): no atest / aref at the end (#725);
+// PPE2 (992-byte keys): no gs_split, so um/im sat at 944; PPE1 (992 bytes too): no debug_mode either, so the fields after bias_en sat 4 bytes earlier (b925ca9).
+// Each checked against the trees that wrote them.
 #define PIPE_MAGIC_PPE1 0x31455050u
 #define PIPE_MAGIC_PPE2 0x32455050u
 #define PIPE_MAGIC_PPE3 0x33455050u
-_Static_assert(__builtin_offsetof(pkey, debug_mode) == 56 && __builtin_offsetof(pkey, gs_split) == 944 && __builtin_offsetof(pkey, um) == 952 && sizeof(pkey) == 1008,
-               "pkey changed: update pipe_upgrade's PPE1 / PPE2 / PPE3 offsets and PIPE_MAGIC");
-static void pipe_upgrade(uint32_t magic, const uint8_t *o, pkey *k) {   // an earlier host's record as this host's key (new fields 0)
+_Static_assert(__builtin_offsetof(pkey, debug_mode) == 56 && __builtin_offsetof(pkey, gs_split) == 944 && __builtin_offsetof(pkey, um) == 952 &&
+               __builtin_offsetof(pkey, atest) == 1000 && sizeof(pkey) == 1008, "pkey changed: update pipe_upgrade's PPE1 / PPE2 / PPE3 offsets and PIPE_MAGIC");
+static size_t pipe_old_size(uint32_t magic) { return magic == PIPE_MAGIC_PPE3 ? 1000 : magic == PIPE_MAGIC_PPE1 || magic == PIPE_MAGIC_PPE2 ? 992 : 0; }
+static void pipe_upgrade(uint32_t magic, const uint8_t *o, pkey *k) {   // a record of an earlier host (pipe_old_size bytes) as this host's key (new fields 0: alpha test off)
     uint8_t *n = (uint8_t *)k; memset(n, 0, sizeof *k);
-    if (magic == PIPE_MAGIC_PPE3) { memcpy(n, o, 1000); }
+    if (magic == PIPE_MAGIC_PPE3) memcpy(n, o, 1000);
     else if (magic == PIPE_MAGIC_PPE2) { memcpy(n, o, 944); memcpy(n + 952, o + 944, 48); }
     else { memcpy(n, o, 56); memcpy(n + 60, o + 56, 884); memcpy(n + 952, o + 944, 48); }   // PPE1
 }
-// Appends a record file's keys that are not in g_rec_seen to *arr; returns how many records it held. A torn last record is left out (fread stops there), and so is
-// a key whose counts do not decode sanely (counted in *bad): build_pipeline loops over nattr / nbind / ncol into fixed stack arrays (attr[16], bind[17], cfmt[8]),
-// and the file sits in the player's own storage — a damaged record or a starter list carried in a port (vk_pipelines.seed.bin, checked only for its magic) can hold
-// counts past them and overflow a prewarm thread's stack. The rule: a vertex shader, the counts within the arrays, a sample count of 0, 1, 2, 4, 8 or 16
+// Appends a record file's keys that are not in g_rec_seen to *arr; returns how many records it held. A torn last record is left out (fread stops there), and so is a
+// key that does not decode sanely (counted in *bad): build_pipeline loops over nattr / nbind / ncol into fixed stack arrays (16 / 17 / 8), and the file can come from an
+// older host (converted) or from porter --pipelines, which checks only the magic. The rule is devtools/pipeline_seed.py's sane(): a vertex shader, counts within the
+// arrays, a sample count of 0, 1, 2, 4, 8 or 16
 static size_t pipe_load(const char *path, pkey **arr, size_t *n, size_t *cap, uint32_t *magic, size_t *bad) {
     FILE *f = fopen(path, "rb"); if (!f) return 0;
     uint32_t fh[2] = {0}; size_t got = 0, ks = 0; uint8_t buf[sizeof(pkey)];
-    if (fread(fh, sizeof fh, 1, f) == 1) ks = fh[0] == PIPE_MAGIC && fh[1] == sizeof(pkey) ? sizeof(pkey) : (fh[0] == PIPE_MAGIC_PPE1 || fh[0] == PIPE_MAGIC_PPE2) && fh[1] == 992 ? 992 : fh[0] == PIPE_MAGIC_PPE3 && fh[1] == 1000 ? 1000 : 0;
-    if (magic) *magic = fh[0];
+    if (fread(fh, sizeof fh, 1, f) == 1) ks = fh[0] == PIPE_MAGIC && fh[1] == sizeof(pkey) ? sizeof(pkey) : pipe_old_size(fh[0]) && fh[1] == pipe_old_size(fh[0]) ? fh[1] : 0;   if (magic) *magic = fh[0];
     while (ks && fread(buf, ks, 1, f) == 1) {
         pkey k; if (ks == sizeof(pkey)) memcpy(&k, buf, sizeof k); else pipe_upgrade(fh[0], buf, &k);
         got++;
@@ -221,12 +220,11 @@ static void prewarm_start(void) {
     const char *root = getenv("DM_ROOT"); if (!root) return;
     char path[1024], seed[1024]; snprintf(path, sizeof path, "%s/vk_pipelines.bin", root); snprintf(seed, sizeof seed, "%s/vk_pipelines.seed.bin", root);
     uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, magic = 0; size_t cap = 0, bad = 0, sbad = 0;
-    // the device's own record, then a starter list a port can carry (vk_pipelines.seed.bin: the distinct records of other devices' runs), each key once
+    // the device's own record, then a starter list a port can carry (vk_pipelines.seed.bin: the distinct records of other devices' runs, porter --pipelines), each key once
     size_t rd = pipe_load(path, &g_pw, &g_pw_n, &cap, &magic, &bad), own = g_pw_n, sd = pipe_load(seed, &g_pw, &g_pw_n, &cap, NULL, &sbad);
     if (rd && (rd != own || magic != PIPE_MAGIC)) VKLOG("prewarm: the record held %zu records, %zu distinct%s", rd, own, magic == PIPE_MAGIC ? "" : magic == PIPE_MAGIC_PPE3 ? " (PPE3, converted)" : magic == PIPE_MAGIC_PPE2 ? " (PPE2, converted)" : " (PPE1, converted)");
     if (sd) VKLOG("prewarm: starter list %s: %zu records, %zu not met on this device yet", seed, sd, g_pw_n - own);
-    if (bad || sbad) LOG("[RED] [vk] prewarm: left out %zu of the record's and %zu of the starter list's keys: their counts do not decode sanely (a damaged file, or one from another host)", bad, sbad);
-    // rewrite the file with the distinct records (dropping a torn last record, duplicates and the keys left out), then append to it
+    if (bad || sbad) LOG("[RED] [vk] prewarm: left out %zu of the device's records and %zu of the starter list's: their counts do not decode sanely (a damaged file or another host's)", bad, sbad);   // rewrite the file with the distinct records (dropping a torn last record, duplicates and the keys left out), then append to it
     g_prec = fopen(path, "wb"); if (g_prec) { fwrite(hdr, sizeof hdr, 1, g_prec); if (g_pw_n) fwrite(g_pw, sizeof(pkey), g_pw_n, g_prec); fflush(g_prec); }
     if (!g_pw_n || getenv("DM_VK_NOPREWARM")) { VKLOG("prewarm: %zu pipelines recorded%s", g_pw_n, g_pw_n ? ", off (DM_VK_NOPREWARM)" : ""); return; }
     // DM_VK_PREWARM_WAIT=<s>: the first frame waits up to s seconds while every core builds the records (a few seconds once the driver's pipeline cache holds them:
@@ -347,8 +345,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     }
     for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
         VkShaderModule mod = i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
-            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : i == 1 ? k->aref : 0, i == 1 ? colors : 0);
-        if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
+            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : i == 1 ? k->aref : 0, i == 1 ? colors : 0);       if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
             // would feed a float input, which Vulkan leaves undefined. Skip the pipeline, as for a format with no fallback
             static atomic_uchar noted_var; if (!atomic_exchange(&noted_var, 1))
                 VKLOG("[RED] graphics pipeline skipped: no vertex shader variant for the scaled attributes %#llx (vertex shader %016llx)", (unsigned long long)vi_scaled, (unsigned long long)k->key[0]);

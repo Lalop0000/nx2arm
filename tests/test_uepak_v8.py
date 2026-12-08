@@ -4,6 +4,7 @@ import os
 import ntpath
 import posixpath
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -229,10 +230,11 @@ class UnrealV8(unittest.TestCase):
                         output = []
                         split.ue_legacy_shaders(str(pak), pak.name, [ARCHIVE], output)
                     label, stage, control, code = output[0]
-                    expected = '../../../' + ARCHIVE if version == 4 and paths is ntpath else ARCHIVE
-                    if version == 4 and paths is ntpath:
-                        expected = expected.replace('/', '\\')
-                    self.assertEqual(label, f'/Game-Switch.pak#{expected}#UE{4 if version == 4 else 0}')
+                    if version == 4:   # a version 4 label follows the host's separators (the Mac-written DRAGON QUEST XI S tables; the device decode's own labels are posix, ue_legacy_decoded)
+                        expected = re.sub(r"^(\.\./)+", "", paths.normpath('../../../' + ARCHIVE))   # the same cut of the mount's leading .. the split itself applies
+                        self.assertEqual(label, f'/Game-Switch.pak#{expected}#UE4')
+                    else:              # a version 8 library's label is posix on every host
+                        self.assertEqual(label, f'/Game-Switch.pak#{ARCHIVE}#UE0')
                     self.assertEqual(stage, 'vs')
                     self.assertEqual(len(control), 0x880)
                     self.assertEqual(len(code), 0x70)
