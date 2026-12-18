@@ -2324,46 +2324,6 @@ def hvp_shaders(rel, found, table):
         if m[:4] == b'\x12\0\0\0' and m[4:8] == b'SERZ': found += zfx_shaders(m, label)
         else: scan_blob(m, label, found)
 
-FB_CAS = 'fb_cas'
-
-def frostbite_jobs(files, parts=16):
-    """Divide the CompiledBytecode resources of the bundles (frostbite.resources), stored in the cas files. -> [((cas path, rel, (FB_CAS, ((offset, stored size, size, name), ...))), ...] in about equal stored sizes, the paths taken: every .toc and .cas file, which hold nothing a loose scan reads (31.8 GB in FC 27)"""
-    import frostbite
-    roots = {p[:-len('Data/layout.toc')] for p, _ in files if p.endswith(os.sep + os.path.join('Data', 'layout.toc'))}
-    jobs, taken = [], set()
-    for root in sorted(roots):
-        if not frostbite.is_frostbite(root): continue
-        rel_of = {p: r for p, r in files if p.startswith(root)}
-        try: res = frostbite.resources(root, frostbite.COMPILED_BYTECODE)
-        except frostbite.Damaged as e:
-            print(f"[RED] /{rel_of.get(e.path, os.path.relpath(e.path, root))}: the game file is damaged: it is not what the game's tables say ({e}). Copy or dump the game again, then import it again", flush=True)
-            continue
-        taken |= {p for p in rel_of if p.endswith(('.toc', '.cas'))}
-        by_cas = collections.defaultdict(list)
-        for (cas, off, stored), (size, name) in res.items(): by_cas[cas].append((off, stored, size, name))
-        step = sum(stored for (_, _, stored) in res) / parts
-        for cas in sorted(by_cas):
-            cur, size_ = [], 0
-            for e in sorted(by_cas[cas]):
-                cur.append(e); size_ += e[1]
-                if size_ >= step: jobs.append((cas, rel_of[cas], (FB_CAS, tuple(cur)))); cur, size_ = [], 0
-            if cur: jobs.append((cas, rel_of[cas], (FB_CAS, tuple(cur))))
-    return jobs, taken
-
-def frostbite_shaders(path, rel, ents, out):
-    """A range of one cas file's CompiledBytecode resources (frostbite_jobs), each decoded with the game's Oodle and read as one shader (frostbite.nvn_shader). Labels: /<cas>#<resource name>"""
-    import frostbite
-    import mmap
-    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
-        for off, stored, size, name in ents:
-            label = f'/{rel}#{name}'
-            sh = frostbite.nvn_shader(frostbite.read(d, off, stored, size, oodle))
-            if sh is None: print(f'[RED] {label}: a CompiledBytecode resource without a VNVN record; left out', flush=True); continue
-            code, ctl = sh; st = glslc_stage(ctl, code)
-            why = check(label, st, ctl, code) if st else 'no stage in the code area header'
-            if why: print(f'[RED] {label}: {why}; left out', flush=True); continue
-            out.append((label, st, ctl, code))
-
 def scan_file(args):
     """→ (relative path, {key: …}, pairs, extra); extra = this file's Unity type trees, or 'defer' (no type tree, scanned again in the second pass)"""
     path, rel = args[:2]
@@ -2394,9 +2354,6 @@ def scan_file(args):
     # The original narrow MDB1 archives (and archives for another console) keep their existing readers.
     if head[:4] == b'MDB1' and path.endswith('.nx64.mvgl') and (members := mvgl_nvn_shaders(path, '/' + rel)) is not None:
         return rel, uniq_keys(members), var_pairs(members), trees
-    if len(args) > 2 and args[2][0] == FB_CAS:
-        found = []; frostbite_shaders(path, rel, args[2][1], found)
-        return rel, uniq_keys(found), var_pairs(found), {}
     if len(args) > 2 and args[2][0] == eabig.JOB:   # EA BIG: EASF/chunkzip-wrapped shader archives (eabig.py), selected by their magic without reading the other assets
         try:
             with open(path, 'rb') as f:
@@ -2611,9 +2568,8 @@ def main():
     ar_jobs, ards = ard_jobs(files)   # Xenoblade Chronicles 3's archive (bf3.arh / bf3.ard)
     cp_jobs, cpks = cpk_jobs(files)   # CRI CPK entries, decoded and scanned recursively (PlatinumGames DATs)
     ls_jobs, lspks = lspk_jobs([(p, r) for p, r in files if p not in paks])   # Divinity: Original Sin 2's Larian packages (and their footerless _N parts)
-    fb_jobs, fbs = frostbite_jobs(files)           # EA SPORTS FC 27's Frostbite bundles (.toc / .cas)
-    big += cp_jobs + pak_jobs + tr_jobs + ue_jobs + bd_jobs + arc_jobs + pz_jobs + ar_jobs + ls_jobs + ea_jobs + fb_jobs
-    files = [(p, r) for p, r in files if not linkdata_jobs(p, r) and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in ards and p not in cpks and p not in lspks and p not in ea_archives and p not in fbs]
+    big += cp_jobs + pak_jobs + tr_jobs + ue_jobs + bd_jobs + arc_jobs + pz_jobs + ar_jobs + ls_jobs + ea_jobs
+    files = [(p, r) for p, r in files if not linkdata_jobs(p, r) and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in ards and p not in cpks and p not in lspks and p not in ea_archives]
     results += pool_map(scan_file, big, J, (common, {}, zdicts)) + pool_map(scan_file, files, J, (common, {}, zdicts), chunksize=16)
     trees, defer = {}, []
     for rel, uniq, pr, extra in results:
