@@ -8,10 +8,12 @@ over) — do not copy the facts elsewhere. Update the row in place when the stat
 (a closed issue whose reporter comes back with the asked-for log is reopened for the
 chase).
 
-Last checked: 2026-12-06.
+Last checked: 2026-12-24.
 
 | Issue | Game | Title ID | Device | App version | What the report says | Asked / status |
 |---|---|---|---|---|---|---|
+| [#298](https://github.com/zFitness/nx2arm/issues/298) | Ghost Trick: Phantom Detective | `010029B018432000` (v1.0.0) | Xiaomi 17 (SD 8 Elite Gen 5, Adreno 840) | 0.5.0-alpha01 | Plays through, 60 fps, notes empty; reporter posted follow-up screenshots | Complete report — profile candidate |
+| [#291](https://github.com/zFitness/nx2arm/issues/291) | Derby Stallion (ダービースタリオン) | `0100F6600E4A4000` (v1.1.2) | Redmi K80 (SD 8 Gen 3, Adreno 750, Android 17) | 0.5.0-alpha01 | Plays through, steady 30 fps in menus and races, no graphical errors; screenshot attached | Complete report — profile candidate |
 | [#239](https://github.com/zFitness/nx2androidX/issues/239) | Into the Breach | `010057D00B612000` (v1.2.27) | Retroid Pocket Duo (Adreno 722) | alpha06 | Plays through, steady 60; screenshot + log attached; credits OK | Complete report — profile candidate |
 | [#235](https://github.com/zFitness/nx2androidX/issues/235) | Shepherd's Crossing | `010055D01B67C000` (v1.0.0) | POCO F1 | alpha06 | Runs smoothly, but freezes after the Redfox fight and after the credits | Waiting for a log at one of the two freeze points |
 | [#234](https://github.com/zFitness/nx2androidX/issues/234) | Xenoblade X Definitive | `0100453019AA8000` (v2.0.0) | vivo V30 5G | not given | Self-contradictory: frame-rate field "not boot", state "plays through" | Waiting for the reporter to say which, plus log and app version |
