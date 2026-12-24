@@ -299,6 +299,11 @@ Everyone who is in this repository's history, and everyone who comes with a pull
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Lalop0000"><img src="https://avatars.githubusercontent.com/u/107295444?v=4&size=100" width="100px" height="100px" alt="Lalop0000"/><br /><sub><b>Lalop0000</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=Lalop0000" title="Code">💻</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=Lalop0000" title="Tests">⚠️</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/sweard"><img src="https://avatars.githubusercontent.com/u/17636029?v=4&size=100" width="100px" height="100px" alt="sweard"/><br /><sub><b>sweard</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=sweard" title="Code">💻</a> <a href="https://github.com/zFitness/nx2Arm/commits?author=sweard" title="Tests">⚠️</a></td>
     </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/xwd627917648"><img src="https://avatars.githubusercontent.com/u/46347882?v=4&size=100" width="100px" height="100px" alt="xwd627917648"/><br /><sub><b>xwd627917648</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=xwd627917648" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/JackyChenXY"><img src="https://avatars.githubusercontent.com/u/191228325?v=4&size=100" width="100px" height="100px" alt="MicroCool"/><br /><sub><b>MicroCool</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=JackyChenXY" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/BlackShenz"><img src="https://avatars.githubusercontent.com/u/22664619?v=4&size=100" width="100px" height="100px" alt="BlackShenz"/><br /><sub><b>BlackShenz</b></sub></a><br /><a href="https://github.com/zFitness/nx2Arm/commits?author=BlackShenz" title="Code">💻</a></td>
+    </tr>
   </tbody>
 </table>
 
